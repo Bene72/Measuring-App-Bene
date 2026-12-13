@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>BEN&amp;FIT · Analyse des reps</title>
+  <meta name="theme-color" content="#0A206B" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Analyse reps" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="top" id="topbar">
+    <div class="brand"><span class="logo">BEN&amp;FIT</span><span class="sub">Analyse des reps</span></div>
+    <button class="ghost small" id="btnHome" hidden>← Accueil</button>
+  </header>
+
+  <!-- ACCUEIL -->
+  <main id="viewHome" class="view">
+    <section class="card">
+      <h2 class="h">01 · Le mouvement</h2>
+      <div id="moveGroups"></div>
+      <div class="row2 fields">
+        <label class="field">Athlète
+          <input id="athlete" type="text" autocomplete="off" placeholder="ex. Thomas" />
+        </label>
+        <label class="field">Taille (cm)
+          <input id="height" type="number" inputmode="decimal" min="120" max="230" step="1" placeholder="optionnel" />
+        </label>
+      </div>
+      <label class="field" id="loadField">Charge (kg, optionnel)
+        <input id="load" type="number" inputmode="decimal" min="0" step="0.5" placeholder="ex. 60" />
+      </label>
+      <p class="hint">La taille rend les distances et les vitesses plus justes quand le disque n'est pas suivi.</p>
+    </section>
+
+    <section class="card">
+      <h2 class="h">02 · La vidéo</h2>
+      <div class="row2">
+        <button class="btn primary" id="btnLive">● Live</button>
+        <label class="btn">📁 Importer
+          <input id="fileLib" type="file" accept="video/*" hidden />
+        </label>
+      </div>
+      <p class="hint" id="modeHint">Live : tu filmes dans l'app, résultat immédiat. Importer : une vidéo déjà tournée.</p>
+      <label class="field inline">Vidéo importée en ralenti ?
+        <select id="slowmo">
+          <option value="1">Non</option>
+          <option value="2">Oui, ×2 (60 i/s)</option>
+          <option value="4">Oui, ×4 (120 i/s)</option>
+          <option value="8">Oui, ×8 (240 i/s)</option>
+        </select>
+      </label>
+      <details class="tips" open>
+        <summary>Pour une analyse fiable</summary>
+        <ul id="tipsList"></ul>
+      </details>
+      <details class="tips">
+        <summary>Réglages</summary>
+        <label class="check"><input type="checkbox" id="lite" /> Mode rapide (moins précis, pour les vieux téléphones)</label>
+        <label class="check"><input type="checkbox" id="beep" checked /> Bip à chaque rep en Live</label>
+        <label class="field inline">Diamètre du disque (cm)
+          <input id="plateDiam" type="number" inputmode="decimal" min="10" max="60" step="0.5" value="45" />
+        </label>
+        <p class="hint">Disques de compétition et bumpers : 45 cm. Disques techniques : regarde l'étiquette.</p>
+      </details>
+    </section>
+
+    <section class="card" id="historyCard">
+      <h2 class="h">Historique</h2>
+      <div id="history" class="history"><p class="muted">Tes analyses apparaîtront ici.</p></div>
+    </section>
+    <p class="foot">Tout est calculé dans ton téléphone : la vidéo n'est envoyée nulle part.</p>
+  </main>
+
+  <!-- RÉGLAGE DU DISQUE (import) -->
+  <main id="viewTap" class="view" hidden>
+    <section class="card flush">
+      <div class="tapbar" id="tapMsg">1/2 · Touche le <b>centre</b> du disque</div>
+      <canvas id="tapCanvas" class="tapcanvas"></canvas>
+      <div class="row2 pad top-pad">
+        <button class="btn" id="btnTapReset">Recommencer</button>
+        <button class="btn primary" id="btnTapOk" disabled>Valider</button>
+      </div>
+      <div class="pad"><button class="ghost full" id="btnTapSkip">Passer : suivre la barre par les poignets</button></div>
+      <p class="hint pad">Le disque sert de règle (45 cm) : la trajectoire, la hauteur et la vitesse de barre sont bien plus précises.</p>
+    </section>
+  </main>
+
+  <!-- ANALYSE EN COURS -->
+  <main id="viewWork" class="view" hidden>
+    <section class="card center">
+      <div class="big" id="workPct">0 %</div>
+      <div class="bar"><div id="workBar"></div></div>
+      <p id="workTxt" class="muted">Chargement du moteur…</p>
+      <button class="ghost" id="btnCancel">Annuler</button>
+    </section>
+  </main>
+
+  <!-- LIVE -->
+  <div id="viewLive" class="live" hidden>
+    <video id="liveVideo" playsinline muted autoplay></video>
+    <canvas id="liveOverlay"></canvas>
+    <div class="live-top">
+      <div>
+        <div class="live-move" id="liveMove">PUSH PRESS</div>
+        <div class="live-state" id="liveState">Prêt</div>
+      </div>
+      <div class="live-count"><b id="liveCount">0</b><span id="liveCountLbl">reps</span></div>
+    </div>
+    <div class="live-stat" id="liveStat"></div>
+    <div class="live-msg" id="liveMsg" hidden></div>
+    <div class="live-bottom">
+      <button class="round" id="btnLiveClose" aria-label="Fermer">✕</button>
+      <button class="round" id="btnLivePlate" aria-label="Disque">◎</button>
+      <button class="rec" id="btnRec" aria-label="Enregistrer"><span></span></button>
+      <button class="round" id="btnLiveFlip" aria-label="Changer de caméra">⟲</button>
+      <span class="round ghosted"></span>
+    </div>
+  </div>
+
+  <!-- RÉSULTAT -->
+  <main id="viewResult" class="view" hidden>
+    <section class="player card flush" id="playerCard">
+      <canvas id="stage"></canvas>
+      <div class="controls">
+        <button class="icon" id="btnPlay" aria-label="Lecture">▶</button>
+        <input type="range" id="scrub" min="0" max="1000" value="0" />
+        <button class="ghost small" id="btnSpeed">1×</button>
+      </div>
+      <div class="row2 pad">
+        <button class="btn primary" id="btnExport">⬇︎ Vidéo annotée</button>
+        <button class="btn" id="btnPdf">📄 Rapport PDF</button>
+      </div>
+      <p class="muted pad small" id="exportTxt"></p>
+    </section>
+    <section id="report"></section>
+    <div class="row2 pad">
+      <button class="btn" id="btnNew">Nouvelle analyse</button>
+    </div>
+  </main>
+
+  <!-- RAPPORT DEPUIS L'HISTORIQUE -->
+  <main id="viewHistory" class="view" hidden>
+    <section id="report2"></section>
+    <div class="row2 pad">
+      <button class="btn danger" id="btnDelete">Supprimer cette analyse</button>
+    </div>
+  </main>
+
+  <script src="vendor/mediapipe/pose.js"></script>
+  <script src="vendor/jspdf.umd.min.js"></script>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
