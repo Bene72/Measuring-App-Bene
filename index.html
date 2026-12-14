@@ -135,11 +135,19 @@
         <input type="range" id="scrub" min="0" max="1000" value="0" />
         <button class="ghost small" id="btnSpeed">1×</button>
       </div>
-      <div class="row2 pad">
-        <button class="btn primary" id="btnExport">⬇︎ Vidéo annotée</button>
-        <button class="btn" id="btnPdf">📄 Rapport PDF</button>
+      <div class="dl pad">
+        <h3 class="dl-h">Récupérer l'analyse</h3>
+        <label class="field">Nom sur le rapport
+          <input id="pdfName" type="text" autocomplete="off" placeholder="Athlète" />
+        </label>
+        <a class="btn primary dlbtn" id="dlPdf" aria-disabled="true">📄 Préparation du rapport…</a>
+        <button class="btn" id="btnMakeVideo">🎬 Créer la vidéo annotée</button>
+        <div class="vprog" id="vprog" hidden><div id="vprogBar"></div></div>
+        <a class="btn primary dlbtn" id="dlVideo" hidden>⬇︎ Télécharger la vidéo</a>
+        <video id="videoOut" controls playsinline muted hidden></video>
+        <button class="btn ghost-line" id="btnShare" hidden>📤 Partager (WhatsApp, mail…)</button>
+        <p class="muted small" id="exportTxt"></p>
       </div>
-      <p class="muted pad small" id="exportTxt"></p>
     </section>
     <section id="report"></section>
     <div class="row2 pad">

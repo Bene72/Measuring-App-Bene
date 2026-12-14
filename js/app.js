@@ -469,13 +469,15 @@ function openResult() {
   stage.height = Math.round(data.height * s);
   speedIdx = 0;
   $('#btnSpeed').textContent = '1×';
-  $('#exportTxt').textContent = '';
+  resetDownloads();
+  $('#pdfName').value = an.athlete || ($('#athlete').value || '').trim();
   renderReport($('#report'), an);
   show('viewResult');
   let t0 = 0;
   if (an.kind === 'jump' && an.jumps[0]) t0 = Math.max(0, an.jumps[0].g0 / data.fps - 0.8);
   else if (an.reps && an.reps[0]) t0 = an.reps[0].start / data.fps;
-  seek(video, Math.min(data.duration - 0.05, t0)).then(draw);
+  // le rapport PDF se prépare tout de suite : un seul appui pour le télécharger
+  makePdf().then(() => seek(video, Math.min(data.duration - 0.05, t0))).then(draw);
 }
 
 function draw() {
@@ -499,6 +501,7 @@ $('#btnPlay').onclick = async () => {
   const v = state.video;
   if (!v) return;
   if (v.paused) {
+    await pdfBusy;
     if (v.ended || v.currentTime >= state.data.duration - 0.05) await seek(v, 0);
     v.playbackRate = SPEEDS[speedIdx];
     await v.play();
@@ -516,62 +519,93 @@ $('#scrub').oninput = (e) => {
   stopPlayer();
   seek(state.video, (e.target.value / 1000) * state.data.duration).then(draw);
 };
-$('#btnExport').onclick = async () => {
-  const btn = $('#btnExport');
+// ---------- téléchargements (lien direct : marche sur Android et iPhone) ----------
+const DL = { pdf: null, video: null };
+const safeName = (t) => (t || 'athlete').normalize('NFD').replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-') || 'athlete';
+function setLink(el, blob, name, label) {
+  if (el._url) URL.revokeObjectURL(el._url);
+  el._url = URL.createObjectURL(blob);
+  el.href = el._url;
+  el.download = name;
+  el.textContent = label;
+  el.setAttribute('aria-disabled', 'false');
+  el.hidden = false;
+}
+function updateShare() {
+  const files = [DL.video, DL.pdf].filter(Boolean);
+  $('#btnShare').hidden = !(files.length && navigator.canShare && navigator.canShare({ files }));
+}
+function resetDownloads() {
+  DL.pdf = null; DL.video = null;
+  const p = $('#dlPdf');
+  p.removeAttribute('href'); p.setAttribute('aria-disabled', 'true'); p.textContent = '📄 Préparation du rapport…';
+  $('#dlVideo').hidden = true; $('#videoOut').hidden = true; $('#vprog').hidden = true;
+  $('#btnMakeVideo').hidden = false; $('#btnMakeVideo').disabled = false;
+  $('#btnShare').hidden = true; $('#exportTxt').textContent = '';
+}
+
+let pdfBusy = null;
+async function makePdf() {
+  const link = $('#dlPdf');
+  link.setAttribute('aria-disabled', 'true'); link.textContent = '📄 Préparation du rapport…';
+  const run = async () => {
+    const athlete = ($('#pdfName').value || '').trim();
+    state.an.athlete = athlete || null;
+    const wasT = state.video.currentTime;
+    const { blob } = await buildReportPDF({ an: state.an, data: state.data, video: state.video, athlete });
+    await seek(state.video, wasT);
+    const name = `BENFIT-rapport-${safeName(athlete)}-${new Date(state.an.createdAt).toISOString().slice(0, 10)}.pdf`;
+    DL.pdf = new File([blob], name, { type: 'application/pdf' });
+    setLink(link, blob, name, '📄 Télécharger le rapport PDF');
+    updateShare();
+  };
+  pdfBusy = (pdfBusy || Promise.resolve()).then(run).catch((e) => {
+    link.textContent = '📄 Rapport impossible : ' + (e.message || e);
+  });
+  return pdfBusy;
+}
+$('#pdfName').onchange = () => { if (state.an) { stopPlayer(); makePdf().then(draw); } };
+
+$('#btnMakeVideo').onclick = async () => {
+  const btn = $('#btnMakeVideo');
   stopPlayer();
+  await pdfBusy; // le rapport utilise aussi la vidéo
   btn.disabled = true;
+  btn.textContent = '🎬 Création en cours… laisse l’écran allumé';
+  $('#vprog').hidden = false;
   keepAwake();
   try {
     const blob = await exportVideo(state.video, state.data, state.an, {
-      onProgress: (p) => { $('#exportTxt').textContent = `Enregistrement… ${Math.round(Math.min(1, p) * 100)} % (laisse l'écran allumé)`; },
+      onProgress: (p) => { $('#vprogBar').style.width = Math.round(Math.min(1, p) * 100) + '%'; },
     });
     const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
-    const name = `benfit-${state.an.movement}-${new Date().toISOString().slice(0, 10)}.${ext}`;
-    const file = new File([blob], name, { type: blob.type });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      $('#exportTxt').textContent = 'Vidéo prête.';
-      try { await navigator.share({ files: [file], title: 'Analyse BEN&FIT' }); } catch (e) {}
-    } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = name; a.click();
-      $('#exportTxt').textContent = `Vidéo téléchargée (${ext.toUpperCase()}).`;
-    }
+    const name = `BENFIT-${state.an.movement}-${safeName(($('#pdfName').value || '').trim())}-${new Date().toISOString().slice(0, 10)}.${ext}`;
+    DL.video = new File([blob], name, { type: blob.type });
+    setLink($('#dlVideo'), blob, name, `⬇︎ Télécharger la vidéo (${ext.toUpperCase()})`);
+    const out = $('#videoOut');
+    out.src = $('#dlVideo')._url; out.hidden = false;
+    btn.hidden = true;
+    $('#exportTxt').textContent = ext === 'webm'
+      ? 'Ton téléphone a créé un fichier WebM : il se lit partout sur Android, mais certaines applis (Insta) préfèrent le MP4.'
+      : '';
+    updateShare();
   } catch (e) {
-    $('#exportTxt').textContent = e.message || String(e);
+    btn.textContent = '🎬 Réessayer la vidéo annotée';
+    $('#exportTxt').textContent = 'Vidéo impossible : ' + (e.message || e);
   } finally {
     btn.disabled = false;
+    $('#vprog').hidden = true;
     releaseWake();
     draw();
   }
 };
 
-$('#btnPdf').onclick = async () => {
-  const btn = $('#btnPdf');
-  stopPlayer();
-  btn.disabled = true;
-  $('#exportTxt').textContent = 'Création du rapport…';
-  try {
-    let athlete = state.an.athlete || ($('#athlete').value || '').trim();
-    if (!athlete) { athlete = (prompt('Nom de l’athlète pour le rapport :', '') || '').trim(); if (athlete) { state.an.athlete = athlete; } }
-    const { blob } = await buildReportPDF({ an: state.an, data: state.data, video: state.video, athlete });
-    const safe = (athlete || 'athlete').normalize('NFD').replace(/[^A-Za-z0-9 _-]/g, '').trim().replace(/\s+/g, '-');
-    const name = `BENFIT-check-${safe}-${new Date(state.an.createdAt).toISOString().slice(0, 10)}.pdf`;
-    const file = new File([blob], name, { type: 'application/pdf' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      $('#exportTxt').textContent = 'Rapport prêt.';
-      try { await navigator.share({ files: [file], title: 'Rapport BEN&FIT' }); } catch (e) {}
-    } else {
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(blob); a.download = name; a.click();
-      $('#exportTxt').textContent = 'Rapport téléchargé (PDF).';
-    }
-  } catch (e) {
-    $('#exportTxt').textContent = 'Rapport impossible : ' + (e.message || e);
-  } finally {
-    btn.disabled = false;
-    draw();
-  }
+$('#btnShare').onclick = async () => {
+  const files = [DL.video, DL.pdf].filter(Boolean);
+  try { await navigator.share({ files, title: 'Analyse BEN&FIT' }); }
+  catch (e) { if (e.name !== 'AbortError') $('#exportTxt').textContent = 'Partage impossible ici : utilise les boutons Télécharger.'; }
 };
+
 
 
 // ---------- courbes (SVG) ----------

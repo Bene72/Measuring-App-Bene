@@ -169,3 +169,13 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; min-width: 
 .tbar div { display: flex; height: 12px; border-radius: 6px; overflow: hidden; background: var(--line); }
 .tbar i { display: block; height: 100%; }
 .tbl td:first-child { white-space: nowrap; }
+
+/* ----- v4.1 : téléchargements ----- */
+.dl { display: flex; flex-direction: column; gap: 10px; }
+.dl-h { font-family: var(--title); font-weight: 400; font-size: 20px; margin: 4px 0 0; text-transform: uppercase; }
+.dlbtn { text-decoration: none; }
+.dlbtn[aria-disabled="true"] { opacity: .55; pointer-events: none; }
+.ghost-line { border-style: dashed; }
+.vprog { height: 10px; background: var(--line); border-radius: 99px; overflow: hidden; }
+.vprog > div { height: 100%; width: 0; background: var(--blue); transition: width .2s; }
+#videoOut { width: 100%; max-height: 60vh; border-radius: 12px; background: #000; }
