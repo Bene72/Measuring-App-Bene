@@ -370,6 +370,7 @@ export function analyzeJumps(data, movementId, opts = {}) {
   const fpsGrid = data.fps * ts;
   const tr = buildTrack(data.frames, fpsGrid, { heightM: data.heightM });
   const ppm = tr.ppm;
+  const broad = !!MOVEMENTS[movementId].broad;
   // images brutes (temps réel)
   const raw = (data.raw && data.raw.length ? data.raw : data.frames.filter((f) => f && f.lm))
     .filter((f) => f && f.lm)
@@ -465,7 +466,28 @@ export function analyzeJumps(data, movementId, opts = {}) {
       if (Number.isFinite(a)) kneeMin = Number.isFinite(kneeMin) ? Math.min(kneeMin, a) : a;
     }
     const dt = Math.max(T[jp.a + 1] - T[jp.a], T[jp.b] - T[jp.b - 1]);
+    // broad jump : de la pointe des pieds au décollage au talon le plus en arrière à la réception
+    let distance = NaN, x0 = NaN, x1 = NaN, angle = NaN, gLand = null;
+    if (broad) {
+      const fc = tr.facing;
+      const vis = (p) => (p[3] ?? 1) >= 0.4;
+      const fa = raw[jp.a];
+      const toes = [31, 32].map((k) => fa.lm[k]).filter(vis).map((p) => p[0] * fc);
+      let q = jp.b;
+      while (q + 1 < raw.length && T[q] < jp.t1 + 0.25) q++;
+      const heels = [29, 30].map((k) => raw[q].lm[k]).filter(vis).map((p) => p[0] * fc);
+      if (toes.length && heels.length) {
+        x0 = Math.max(...toes) * fc; x1 = Math.min(...heels) * fc;
+        distance = ((x1 - x0) * fc) / ppm;
+      }
+      // angle d'envol : trajectoire de la hanche juste après le décollage
+      const h0 = raw[jp.a], h1 = raw[Math.min(jp.j, jp.a + Math.max(2, Math.round(0.08 / (dt || 0.033))))];
+      const hx = (f) => (f.lm[23][0] + f.lm[24][0]) / 2, hy = (f) => (f.lm[23][1] + f.lm[24][1]) / 2;
+      angle = Math.atan2(hy(h0) - hy(h1), (hx(h1) - hx(h0)) * fc) * DEG;
+      gLand = Math.round(T[q] * ts * data.fps);
+    }
     return {
+      distance, x0, x1, angle, gLand,
       index: n + 1, t0: jp.t0, t1: jp.t1, flight: jp.flight, height: hFlight, hipHeight: hHip,
       depth, ttt, rsi: ttt > 0.2 ? hFlight / ttt : NaN, landingKnee: kneeMin,
       precision: (G * jp.flight / 4) * dt * 0.6, // erreur typique estimée (m)
@@ -478,13 +500,33 @@ export function analyzeJumps(data, movementId, opts = {}) {
   // séries pour l'affichage (grille)
   const gridHip = tr.Hip.map((p) => (tr.floorY - p.y) / ppm);
   const rate = 1 / (median(T.slice(1).map((t, q) => t - T[q])) || 1);
-  const summary = summarizeJumps(results, rate, tr);
+  const summary = broad ? summarizeBroad(results, rate, tr) : summarizeJumps(results, rate, tr);
   return {
     kind: 'jump', movement: movementId, fps: fpsGrid, side: tr.side, ppm, floorY: tr.floorY, facing: tr.facing,
     feetVisible: tr.feetVisible, hipH: gridHip, barH: gridHip, vel: derivative(gridHip, fpsGrid, oddWin(fpsGrid, 0.08)),
     bar: tr.Hip, midfootX: tr.midfootX, jumps: results, reps: [], summary, sampleRate: rate,
-    load: opts.load || null, createdAt: Date.now(),
+    load: opts.load || null, createdAt: Date.now(), broad, scaleSource: tr.scaleSource, heightM: data.heightM || null,
   };
+}
+
+function summarizeBroad(js, rate, tr) {
+  const warnings = [];
+  if (tr.scaleSource !== 'taille') warnings.push('Indique la taille de l’athlète sur l’accueil : c’est elle qui sert de règle pour la distance. Sans elle, la distance peut être fausse de 10 à 15 %.');
+  if (!tr.feetVisible) warnings.push('Pieds peu visibles : le décollage et la réception sont moins bien repérés.');
+  warnings.push('Filme bien de côté, téléphone posé, avec tout le saut dans le cadre (départ et réception) : si la caméra est de biais, la distance est faussée.');
+  const ok = js.filter((j) => Number.isFinite(j.distance) && j.distance > 0.3);
+  if (!ok.length) return { verdict: 'Aucun saut mesurable. Filme de profil en plan large, pieds visibles au départ et à la réception.', warnings, jumpCount: 0, avgScore: 0, rows: [], fixes: [], works: [] };
+  const ds = ok.map((j) => j.distance);
+  const best = Math.max(...ds), avg = ds.reduce((a, b) => a + b, 0) / ds.length;
+  const sd = Math.sqrt(ds.reduce((a, b) => a + (b - avg) ** 2, 0) / ds.length);
+  const cv = (sd / avg) * 100;
+  const drop = (1 - ds[ds.length - 1] / best) * 100;
+  let verdict = `Meilleur saut : ${(best * 100).toFixed(0)} cm, moyenne ${(avg * 100).toFixed(0)} cm sur ${ok.length} saut${ok.length > 1 ? 's' : ''}.`;
+  if (ok.length > 2) verdict += cv <= 4 ? ' Sauts réguliers.' : cv <= 8 ? ' Régularité correcte.' : ' Sauts irréguliers : garde le même élan de bras et la même profondeur.';
+  const ang = ok.map((j) => j.angle).filter(Number.isFinite);
+  const am = ang.length ? ang.reduce((a, b) => a + b, 0) / ang.length : NaN;
+  if (Number.isFinite(am)) verdict += am < 25 ? ` Envol bas (${Math.round(am)}°) : pousse un peu plus vers le haut.` : am > 50 ? ` Envol haut (${Math.round(am)}°) : vise plus loin, moins haut.` : ` Angle d’envol correct (${Math.round(am)}°).`;
+  return { verdict, warnings, jumpCount: ok.length, best, avg, cv, drop, precision: 0, rows: [], fixes: [], works: [], avgScore: Math.round(best * 100) };
 }
 
 function summarizeJumps(js, rate, tr) {

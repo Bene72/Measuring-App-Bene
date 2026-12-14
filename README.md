@@ -21,6 +21,12 @@ Tout tourne **dans le téléphone** : aucun serveur, aucune clé API, la vidéo 
 
 Les critères et leurs seuils sont dans `js/movements.js` (cible `ok`, zone `warn` = limite, au-delà = à corriger).
 
+## Nouveautés v5
+- **Liste déroulante** des mouvements, rangés par famille.
+- Nouveaux mouvements : front squat, zercher squat, RDL, développé incliné, power clean, épaulé suspendu,
+  hang power clean, power snatch, hang power snatch, **broad jump** (distance, temps de vol, angle d'envol).
+- Pour le broad jump, la **taille de l'athlète** sert de règle : indique-la sur l'accueil.
+
 ## Nouveautés v4
 - **Exercices de salle** : développé couché, développé militaire, traction, rowing, pompe, curl biceps
   (en plus du squat, soulevé de terre, push press, haltéro et CMJ), chacun avec ses critères et ses exercices correctifs.

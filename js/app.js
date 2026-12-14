@@ -51,6 +51,12 @@ const TIPS = {
     'Corps entier dans le cadre, barre au-dessus de la tête comprise.',
     'Une rep par vidéo, ou plusieurs avec la barre reposée au sol entre chaque.',
   ],
+  broad: [
+    '<b>De profil, plan large</b> : téléphone posé à 4–5 m, perpendiculaire au saut.',
+    'Le <b>départ et la réception</b> doivent être dans le cadre, pieds visibles.',
+    'Indique la <b>taille</b> de l’athlète : c’est la règle qui sert à mesurer la distance.',
+    'Atterris et <b>tiens la réception 1 s</b> sans reculer.',
+  ],
   jump: [
     '<b>De profil</b>, téléphone posé <b>au sol ou à hauteur des chevilles</b>.',
     '<b>Pieds bien visibles</b> : la hauteur se calcule au décollage et à l’atterrissage.',
@@ -59,27 +65,29 @@ const TIPS = {
   ],
 };
 function renderGroups() {
-  const box = $('#moveGroups');
-  box.innerHTML = '';
-  const groups = [...new Set(MOVEMENT_LIST.map((m) => m.group))];
-  for (const g of groups) {
-    const lbl = document.createElement('div');
-    lbl.className = 'group-lbl'; lbl.textContent = g;
-    const chips = document.createElement('div');
-    chips.className = 'chips';
-    for (const m of MOVEMENT_LIST.filter((x) => x.group === g)) {
-      const b = document.createElement('button');
-      b.className = 'chip' + (m.id === state.movement ? ' on' : '');
-      b.innerHTML = `${esc(m.name)}<small>${esc(m.view || '')}</small>`;
-      b.onclick = () => { state.movement = m.id; localStorage.setItem('bf-move', m.id); renderGroups(); };
-      chips.appendChild(b);
+  const sel = $('#moveSelect');
+  if (!sel.options.length) {
+    const groups = [...new Set(MOVEMENT_LIST.map((m) => m.group))];
+    for (const g of groups) {
+      const og = document.createElement('optgroup');
+      og.label = g;
+      for (const m of MOVEMENT_LIST.filter((x) => x.group === g)) {
+        const o = document.createElement('option');
+        o.value = m.id; o.textContent = m.name;
+        og.appendChild(o);
+      }
+      sel.appendChild(og);
     }
-    box.append(lbl, chips);
+    sel.onchange = () => { state.movement = sel.value; localStorage.setItem('bf-move', sel.value); renderGroups(); };
   }
-  const k = mv().kind === 'jump' ? 'jump' : mv().oly ? 'oly' : 'lift';
+  sel.value = state.movement;
+  const m = mv();
+  const k = m.kind === 'jump' ? (m.broad ? 'broad' : 'jump') : m.oly ? 'oly' : 'lift';
+  $('#moveHint').textContent = `À filmer ${m.view || 'de profil'}.` + (m.hang ? ' Départ barre au-dessus des genoux.' : '') + (m.broad ? ' Indique la taille de l’athlète : elle sert de règle pour la distance.' : '');
   $('#tipsList').innerHTML = TIPS[k].map((t) => `<li>${t}</li>`).join('');
-  $('#loadField').hidden = k === 'jump';
+  $('#loadField').hidden = m.kind === 'jump';
 }
+
 const pref = (id, key, dflt) => {
   const el = $(id);
   const v = localStorage.getItem(key);
@@ -822,7 +830,51 @@ function measuresTable(an) {
   </section>`;
 }
 
+function renderBroadReport(el, an) {
+  const s = an.summary;
+  const d = new Date(an.createdAt);
+  const js = (an.jumps || []).filter((j) => Number.isFinite(j.distance));
+  const warn = (s.warnings || []).map((w) => `<div class="warn-box">${esc(w)}</div>`).join('');
+  if (!js.length) { el.innerHTML = `<div class="rep-head"><h1>Analyse :<br>broad jump</h1></div><div class="card"><p class="verdict">${esc(s.verdict)}</p>${warn}</div>`; return; }
+  const best = s.best;
+  const cm0 = (v) => (Number.isFinite(v) ? Math.round(v * 100) : '–');
+  el.innerHTML = `
+  <div class="rep-head">
+    <h1>Analyse :<br>broad jump</h1>
+    <div class="meta">${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })} · ${js.length} saut${js.length > 1 ? 's' : ''}${an.heightM ? ` · règle : taille ${Math.round(an.heightM * 100)} cm` : ''}</div>
+    <div class="kpis">
+      <div class="kpi"><b>${cm0(best)}</b><span>meilleur saut (cm)</span></div>
+      <div class="kpi"><b>${cm0(s.avg)}</b><span>moyenne (cm)</span></div>
+      <div class="kpi"><b>${js.length > 1 ? s.cv.toFixed(1) + ' %' : '–'}</b><span>écart entre sauts</span></div>
+    </div>
+    <div class="jumps">${js.map((j) => `<div class="jrow ${j.distance === best ? 'best' : ''}"><span>Saut ${j.index}</span>
+      <div class="track"><i style="width:${Math.max(4, (j.distance / best) * 100)}%"></i></div><b>${cm0(j.distance)}</b></div>`).join('')}</div>
+  </div>
+  <section class="card"><h2 class="h">Verdict</h2><p class="verdict">${esc(s.verdict)}</p>${warn}</section>
+  ${curvesSection(an)}
+  <section class="card">
+    <h2 class="h">Détail par saut</h2>
+    <div class="tbl-wrap"><table class="tbl measures">
+      <thead><tr><th>Mesure</th>${js.map((j) => `<th>Saut ${j.index}</th>`).join('')}</tr></thead>
+      <tbody>
+        <tr><td>Distance</td>${js.map((j) => `<td class="v">${cm0(j.distance)} cm</td>`).join('')}</tr>
+        <tr><td>Temps de vol</td>${js.map((j) => `<td class="v">${Math.round(j.flight * 1000)} ms</td>`).join('')}</tr>
+        <tr><td>Angle d’envol</td>${js.map((j) => `<td class="v">${Number.isFinite(j.angle) ? Math.round(j.angle) + '°' : '–'}</td>`).join('')}</tr>
+        <tr><td>Montée de la hanche</td>${js.map((j) => `<td class="v">${cm0(j.hipHeight)} cm</td>`).join('')}</tr>
+        <tr><td>Profondeur de l’élan</td>${js.map((j) => `<td class="v">${cm0(j.depth)} cm</td>`).join('')}</tr>
+        <tr><td>Temps jusqu’au décollage</td>${js.map((j) => `<td class="v">${Number.isFinite(j.ttt) ? j.ttt.toFixed(2) + ' s' : '–'}</td>`).join('')}</tr>
+        <tr><td>Genou le plus fléchi à la réception</td>${js.map((j) => `<td class="v">${Number.isFinite(j.landingKnee) ? Math.round(j.landingKnee) + '°' : '–'}</td>`).join('')}</tr>
+      </tbody></table></div>
+  </section>
+  <section class="card"><h2 class="h">Comment c'est mesuré</h2>
+    <p class="note">Distance = de la pointe des pieds au décollage jusqu’au talon le plus en arrière à la réception, comme en test officiel.
+    La taille de l’athlète sert de règle (${calibLine(an) || 'indique-la sur l’accueil'}). Filmé bien de côté, l’écart est de quelques centimètres ; de biais, la distance est faussée.
+    Angle d’envol = direction de la hanche juste après le décollage (35–45° est classique).</p>
+  </section>`;
+}
+
 function renderJumpReport(el, an) {
+  if (an.broad) return renderBroadReport(el, an);
   const s = an.summary;
   const d = new Date(an.createdAt);
   const js = an.jumps || [];

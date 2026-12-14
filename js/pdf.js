@@ -306,7 +306,47 @@ async function liftPage(ctx, an, data, video, athlete) {
 }
 
 // ---------------------------------------------------------------- page « sauts »
+async function broadPage(ctx, an, data, video, athlete) {
+  const s = an.summary, js = an.jumps.filter((j) => Number.isFinite(j.distance));
+  header(ctx, an, athlete, `Broad jump · ${js.length} saut${js.length > 1 ? 's' : ''} · ${dateFr(an.createdAt)}`, String(Math.round(s.best * 100)), 'MEILLEUR SAUT CM');
+  const best = js.reduce((a, b) => (b.distance > a.distance ? b : a), js[0]);
+  let y = 330;
+  sectionTitle(ctx, `Le saut ${best.index} en 3 images`, M, y);
+  y += 26;
+  const imgs = await stills(video, data, an, [best.gLow ?? best.g0 - 8, best.g0, (best.gLand ?? best.g1) + 2]);
+  const stillH = 390;
+  if (imgs.length) drawStills(ctx, imgs, MOVEMENTS.broad.keyLabels, y, stillH);
+  y += stillH + 62;
+  sectionTitle(ctx, 'Les chiffres de chaque saut', M, y);
+  y += 50;
+  const tw = 700;
+  const rows = js.slice(0, 8).map((j) => [
+    `Saut ${j.index}`, { t: String(Math.round(j.distance * 100)), color: j === best ? ORANGE : INK }, String(Math.round(j.flight * 1000)), Number.isFinite(j.angle) ? Math.round(j.angle) + '°' : '–', f0(j.depth * 100), Number.isFinite(j.ttt) ? j.ttt.toFixed(2) : '–',
+  ]);
+  const tEnd = table(ctx, M, y, tw, [
+    { t: 'Saut', w: 0.16 }, { t: 'Distance cm', w: 0.2 }, { t: 'Vol ms', w: 0.15 }, { t: 'Envol', w: 0.14 }, { t: 'Élan cm', w: 0.17 }, { t: 'Décoll. s', w: 0.18 },
+  ], rows, { t: an.heightM ? `Règle : taille ${Math.round(an.heightM * 100)} cm · filmé de profil` : 'Taille non indiquée : distance indicative', color: MUTED });
+  barChart(ctx, M + tw + 30, y - 30, PW - 2 * M - tw - 30, Math.max(280, tEnd - y + 30),
+    [{ name: 'distance', color: BLUE, values: js.slice(0, 8).map((j) => j.distance * 100) }], js.slice(0, 8).map((j) => `S${j.index}`), 'Distance des sauts', 'cm');
+  y = Math.max(tEnd, y - 30 + 280) + 30;
+  const strengths = [{ title: `Meilleur saut : ${Math.round(s.best * 100)} cm`, text: `moyenne ${Math.round(s.avg * 100)} cm sur ${js.length} saut${js.length > 1 ? 's' : ''}` }];
+  const ang = js.map((j) => j.angle).filter(Number.isFinite);
+  const am = ang.length ? ang.reduce((a, b) => a + b, 0) / ang.length : NaN;
+  if (js.length > 2 && s.cv <= 4) strengths.push({ title: 'Sauts réguliers', text: `écart de ${s.cv.toFixed(1)} % d'un saut à l'autre` });
+  else if (Number.isFinite(am)) strengths.push({ title: `Angle d’envol : ${Math.round(am)}°`, text: '35 à 45° est la zone la plus efficace' });
+  let fix;
+  if (Number.isFinite(am) && am < 25) fix = { title: `Envol trop bas (${Math.round(am)}°)`, text: 'Pousse plus vers le haut au décollage : lance les bras vers l’avant-haut et vise un point devant, au-dessus de l’horizon.', color: ORANGE };
+  else if (Number.isFinite(am) && am > 50) fix = { title: `Envol trop haut (${Math.round(am)}°)`, text: 'Vise plus loin, moins haut : penche-toi davantage vers l’avant avant de pousser.', color: ORANGE };
+  else if (js.length > 2 && s.cv > 8) fix = { title: 'Sauts irréguliers', text: 'Même élan à chaque saut : même balancier de bras, même profondeur, réception tenue 1 s.', color: ORANGE };
+  else fix = { title: 'Prochain objectif : +5 cm', text: 'Garde la même technique et refais le test dans 4 semaines, échauffé pareil.', color: BLUE };
+  y = twoBoxes(ctx, y, strengths, fix);
+  y = Math.max(y + 60, PH - 78 - 36 - 186 - 26);
+  drills(ctx, y, DEFAULT_DRILLS.broad.map((d) => { const [dose, why] = d.split('|'); return { dose, why }; }));
+  footer(ctx, 'Distance : pointe des pieds au départ → talon à la réception · analyse vidéo 2D · valeurs indicatives');
+}
+
 async function jumpPage(ctx, an, data, video, athlete) {
+  if (an.broad) return broadPage(ctx, an, data, video, athlete);
   const s = an.summary, js = an.jumps;
   header(ctx, an, athlete, `Counter jump · ${js.length} saut${js.length > 1 ? 's' : ''} · ${dateFr(an.createdAt)}`, (s.best * 100).toFixed(1), 'MEILLEUR SAUT CM');
   const best = js.reduce((a, b) => (b.height > a.height ? b : a), js[0]);

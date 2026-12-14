@@ -626,6 +626,101 @@ Object.assign(DEFAULT_DRILLS, {
   row: ['3 × 10 rowings poitrine sur banc|Strict', '3 × 8 rowings barre|Force', '3 × 12 tirages poulie basse|Volume'],
 });
 
+
+// ------------------------------------------------------------------ VARIANTES (v5)
+const clone = (base, over) => Object.assign(Object.create(null), base, over);
+// squats : même moteur que le back squat, buste plus droit attendu en front / zercher
+function squatVariant(name, short, torsoOk, torsoWarn, barJoint, extra = []) {
+  const base = MOVEMENTS.squat;
+  const checks = base.checks.map((c) => c.id !== 'torsoBottom' ? c : { ...c, target: `≤ ${torsoOk}° vers l’avant`, ok: [-10, torsoOk], warn: [torsoOk, torsoWarn] });
+  return clone(base, { name, short, barJoint, checks: [...checks.slice(0, -1), ...extra, checks[checks.length - 1]] });
+}
+MOVEMENTS.frontsquat = squatVariant('Front squat', 'FRONT SQUAT', 35, 45, 'Sh', [
+  { id: 'elbowsUp', label: 'Coudes hauts en bas', unit: '°', target: 'bras ≥ 70° (proche de l’horizontale)', fmt: fmt.deg,
+    compute: (m, { tr }) => upperArm(tr, m.bottom), ok: [70, 180], warn: [55, 70], cueWarn: 'coudes qui tombent un peu', cueFix: 'les coudes tombent en bas',
+    drill: 'Coudes hauts : pense « coudes vers le mur d’en face » en remontant. Mobilité rack avant la séance.' },
+]);
+MOVEMENTS.zercher = squatVariant('Zercher squat', 'ZERCHER SQUAT', 40, 50, 'El');
+MOVEMENTS.inclinebench = clone(MOVEMENTS.bench, { name: 'Développé incliné', short: 'DÉVELOPPÉ INCLINÉ', checks: MOVEMENTS.bench.checks });
+
+// RDL (soulevé de terre jambes semi-tendues) : depuis debout, la barre descend puis remonte
+MOVEMENTS.rdl = {
+  name: 'RDL (soulevé roumain)', short: 'RDL', kind: 'lift', group: 'Muscu', view: 'de profil', usesPlate: true, gym: true,
+  barJoint: 'Wr', repSignal: 'barDown', minAmp: 0.15, firstConcentric: false,
+  phaseNames: ['Descente', 'Bas', 'Remontée'], curveLabel: 'Hauteur de la barre',
+  phases(rep, ctx) { return gymBase(rep, ctx, false); },
+  checks: [
+    { id: 'softKnees', label: 'Genoux légèrement fléchis', unit: '°', target: '145–175° en bas', fmt: fmt.deg,
+      compute: (m, { tr }) => knee(tr, m.bottom), ok: [145, 176], warn: [130, 181], cueWarn: 'genoux un peu hors cible', cueFix: 'tu plies trop les genoux (ça devient un deadlift)',
+      drill: 'RDL : fléchis à peine les genoux au départ, puis ne bouge plus les genoux — seules les hanches reculent.' },
+    { id: 'hipsBack', label: 'Hanches vers l’arrière', unit: 'cm', target: '≥ 10 cm de recul', fmt: fmt.cmAbs,
+      compute: (m, { tr }) => (((tr.Hip[m.start].x - tr.Hip[m.bottom].x) * tr.facing) / tr.ppm) * 100, ok: [10, 80], warn: [5, 10], cueWarn: 'hanches qui reculent peu', cueFix: 'les hanches ne reculent pas',
+      drill: 'Charnière de hanche : pousse les fesses vers le mur derrière toi, comme pour fermer une porte.' },
+    { id: 'rdlDepth', label: 'Amplitude (barre vs genou)', unit: 'cm', target: 'barre au niveau du genou ou plus bas', fmt: fmt.cm,
+      compute: (m, { tr, bar }) => ((bar[m.bottom].y - tr.Kn[m.bottom].y) / tr.ppm) * 100, ok: [-5, 60], warn: [-15, -5], cueWarn: 'amplitude un peu courte', cueFix: 'la barre s’arrête bien au-dessus des genoux',
+      drill: 'Descends jusqu’à sentir l’étirement des ischios, barre au moins au niveau des genoux, dos plat.' },
+    { id: 'barPath', label: 'Barre collée aux jambes', unit: 'cm', target: '≤ 6 cm d’écart', fmt: fmt.cmAbs, needsFeet: true,
+      compute: (m, { tr, bar }) => { if (!tr.feetVisible) return NaN; let mx = 0; for (let i = m.start; i <= m.end; i++) mx = Math.max(mx, Math.abs(bar[i].x - tr.midfootX[i])); return (mx / tr.ppm) * 100; },
+      ok: [0, 6], warn: [6, 10], cueWarn: 'barre qui s’écarte un peu', cueFix: 'barre loin des jambes', drill: 'Fais glisser la barre le long des cuisses, dorsaux serrés.' },
+    { id: 'hipLock', label: 'Hanches verrouillées en haut', unit: '°', target: '≥ 168°', fmt: fmt.deg,
+      compute: (m, { tr }) => hipAng(tr, m.top), ok: [168, 181], warn: [158, 168], cueWarn: 'presque verrouillé', cueFix: 'tu ne finis pas debout', drill: 'Finis chaque rep debout, fessiers serrés.' },
+    loweringCheck([1.5, 4], [1.0, 5], '2 s'),
+    holdInfo('Pause en bas'), concInfo('Temps de remontée'), speedInfo,
+  ],
+};
+MOVEMENTS.rdl.keys = (m) => ({ conStart: m.conStart, conEnd: m.conEnd, bottom: m.bottomIdx, top: m.topIdx });
+MOVEMENTS.rdl.keyLabels = ['En bas', 'Vitesse max', 'Debout'];
+
+// variantes haltéro : power (réception haute) et suspendu (départ au-dessus des genoux)
+const powerCheck = { id: 'powerCatch', label: 'Réception haute (power)', unit: 'cm', target: 'hanche au-dessus du genou', fmt: fmt.cm,
+  compute: (m) => -m.catchDepth, ok: [0, 80], warn: [-6, 0], cueWarn: 'réception juste à la parallèle', cueFix: 'tu reçois en squat complet',
+  drill: 'Power : tire plus haut et reçois plus tôt, pieds à peine écartés, hanche au-dessus du genou.' };
+function olyVariant(base, id, name, short, { power = false, hang = false }) {
+  const b = MOVEMENTS[base];
+  let checks = b.checks.filter((c) => !(hang && (c.id === 'hipShoot' || c.id === 'dxKnee')) && !(power && c.id === 'catchDepth'));
+  if (power) checks = [...checks.slice(0, checks.findIndex((c) => c.info)), powerCheck, ...checks.slice(checks.findIndex((c) => c.info))];
+  MOVEMENTS[id] = clone(b, { name, short, checks, minAmp: hang ? 0.35 : b.minAmp, hang });
+  MOVEMENTS[id].keyLabels = hang ? ['Départ suspendu', 'Vitesse max', 'Réception'] : b.keyLabels;
+}
+olyVariant('clean', 'powerclean', 'Power clean', 'POWER CLEAN', { power: true });
+olyVariant('clean', 'hangclean', 'Épaulé suspendu', 'HANG CLEAN', { hang: true });
+olyVariant('clean', 'hangpowerclean', 'Hang power clean', 'HANG POWER CLEAN', { power: true, hang: true });
+olyVariant('snatch', 'powersnatch', 'Power snatch', 'POWER SNATCH', { power: true });
+olyVariant('snatch', 'hangpowersnatch', 'Hang power snatch', 'HANG POWER SNATCH', { power: true, hang: true });
+MOVEMENTS.clean.name = 'Épaulé (squat clean)';
+MOVEMENTS.snatch.name = 'Arraché (squat snatch)';
+
+// broad jump (saut en longueur sans élan)
+MOVEMENTS.broad = { name: 'Broad jump (saut en longueur)', short: 'BROAD JUMP', kind: 'jump', broad: true, group: 'Sauts', view: 'de profil, plan large', usesPlate: false, checks: [],
+  keyLabels: ['Contre-mouvement', 'Décollage', 'Réception'] };
+
+Object.assign(DOSE, {
+  softKnees: '3 × 8 RDL légers, genoux fixés, en reculant les hanches',
+  hipsBack: '3 × 10 good mornings au bâton, fesses vers le mur',
+  rdlDepth: '3 × 8 RDL tempo 3 s, jusqu’à l’étirement des ischios',
+  elbowsUp: '2 × 60 s de mobilité rack + 3 × 5 front squats légers coudes hauts',
+  powerCatch: '3 × 3 tirages hauts + 3 × 3 power depuis les blocs',
+});
+Object.assign(DEFAULT_DRILLS, {
+  frontsquat: ['3 × 5 front squats tempo 3 s|Contrôle', '2 × 60 s de mobilité rack|Coudes hauts', '3 × 5 front squats arrêtés 2 s|Position basse'],
+  zercher: ['3 × 5 zercher squats tempo 3 s|Contrôle', '3 × 30 s de gainage hollow|Buste', '3 × 8 good mornings|Chaîne postérieure'],
+  inclinebench: DEFAULT_DRILLS.bench,
+  rdl: ['3 × 8 RDL tempo 3 s|Charnière', '3 × 10 good mornings au bâton|Hanches', '3 × 10 hip thrusts|Verrouillage'],
+  powerclean: DEFAULT_DRILLS.clean, hangclean: DEFAULT_DRILLS.clean, hangpowerclean: DEFAULT_DRILLS.clean,
+  powersnatch: DEFAULT_DRILLS.snatch, hangpowersnatch: DEFAULT_DRILLS.snatch,
+  broad: ['4 × 3 broad jumps, récupération complète|Puissance horizontale', '3 × 5 sauts sur boîte|Explosivité', '3 × 6 fentes sautées|Unilatéral'],
+});
+
 // liste ordonnée pour l'accueil
-const ORDER = ['squat', 'deadlift', 'bench', 'ohp', 'pushpress', 'pullup', 'row', 'pushup', 'curl', 'snatch', 'clean', 'jerk', 'cmj'];
-for (const id of ORDER) { const m = MOVEMENTS[id]; MOVEMENT_LIST.push({ id, name: m.name, group: m.group, kind: m.kind, view: m.view }); }
+const ORDER = ['squat', 'frontsquat', 'zercher', 'deadlift', 'rdl', 'bench', 'inclinebench', 'ohp', 'pushpress', 'pullup', 'row', 'pushup', 'curl', 'clean', 'powerclean', 'hangclean', 'hangpowerclean', 'snatch', 'powersnatch', 'hangpowersnatch', 'jerk', 'cmj', 'broad'];
+const GROUPS = {
+  'Squats': ['squat', 'frontsquat', 'zercher'],
+  'Soulevés de terre': ['deadlift', 'rdl'],
+  'Développés': ['bench', 'inclinebench', 'ohp', 'pushpress'],
+  'Haut du corps': ['pullup', 'row', 'pushup', 'curl'],
+  'Haltéro · épaulé': ['clean', 'powerclean', 'hangclean', 'hangpowerclean'],
+  'Haltéro · arraché': ['snatch', 'powersnatch', 'hangpowersnatch'],
+  'Haltéro · jeté': ['jerk'],
+  'Sauts': ['cmj', 'broad'],
+};
+for (const [g, ids] of Object.entries(GROUPS)) for (const id of ids) { const m = MOVEMENTS[id]; MOVEMENT_LIST.push({ id, name: m.name, group: g, kind: m.kind, view: m.view }); }

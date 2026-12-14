@@ -140,6 +140,24 @@ export function drawFrame(ctx, video, data, an, t, opts = {}) {
     ctx.stroke();
     ctx.restore();
   }
+  if (an && an.kind === 'jump' && an.broad) {
+    for (const j of an.jumps || []) {
+      if (!(i >= (j.gLand ?? j.g1)) || !Number.isFinite(j.distance)) continue;
+      const fy = an.floorY * sy + u * 2, xa = j.x0 * sx, xb = j.x1 * sx;
+      ctx.save();
+      ctx.strokeStyle = C.orange; ctx.lineWidth = u * 0.7;
+      ctx.beginPath(); ctx.moveTo(xa, fy); ctx.lineTo(xb, fy); ctx.stroke();
+      for (const xx of [xa, xb]) { ctx.beginPath(); ctx.moveTo(xx, fy - u * 2); ctx.lineTo(xx, fy + u * 2); ctx.stroke(); }
+      const txt = `${Math.round(j.distance * 100)} cm`;
+      ctx.font = `${u * 4.5}px ${FONT_TITLE}`;
+      const tw = ctx.measureText(txt).width;
+      rr(ctx, (xa + xb) / 2 - tw / 2 - u * 1.5, fy - u * 8.5, tw + u * 3, u * 6, u * 1.5);
+      ctx.fillStyle = 'rgba(10,32,107,0.9)'; ctx.fill();
+      ctx.fillStyle = C.white; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(txt, (xa + xb) / 2, fy - u * 5.5);
+      ctx.restore();
+    }
+  }
   if (an && an.kind === 'jump') {
     ctx.save();
     ctx.strokeStyle = 'rgba(255,255,255,0.7)'; ctx.lineWidth = u * 0.4;
@@ -436,7 +454,7 @@ function drawJumpPanel(ctx, data, an, i, u) {
   let cy = y + pad + pw * 0.11;
   ctx.fillStyle = C.white; ctx.textAlign = 'left';
   ctx.font = `${pw * 0.11}px ${FONT_TITLE}`;
-  ctx.fillText('COUNTER JUMP', x + pad, cy);
+  ctx.fillText(MOVEMENTS[an.movement].short, x + pad, cy);
   cy += pw * 0.08;
   ctx.fillStyle = C.dim; ctx.font = `600 ${pw * 0.045}px ${FONT}`;
   ctx.fillText(cur ? `Saut ${cur.index} / ${js.length}` : `${js.length} saut${js.length > 1 ? 's' : ''}`, x + pad, cy);
@@ -446,13 +464,14 @@ function drawJumpPanel(ctx, data, an, i, u) {
   cy += pw * 0.24;
   ctx.textAlign = 'left'; ctx.fillStyle = C.white;
   ctx.font = `${pw * 0.22}px ${FONT_TITLE}`;
-  const big = cur && !inAir ? (cur.height * 100).toFixed(1) : '—';
+  const val = (j) => (an.broad ? j.distance * 100 : j.height * 100);
+  const big = cur && !inAir && Number.isFinite(val(cur)) ? val(cur).toFixed(an.broad ? 0 : 1) : '—';
   ctx.fillText(big, x + pad, cy);
   const bw = ctx.measureText(big).width;
   ctx.font = `700 ${pw * 0.05}px ${FONT}`; ctx.fillStyle = C.blue;
   ctx.fillText('cm', x + pad + bw + pw * 0.03, cy - pw * 0.1);
   ctx.fillStyle = C.dim; ctx.font = `600 ${pw * 0.045}px ${FONT}`;
-  ctx.fillText(cur && !inAir ? `vol ${(cur.flight * 1000).toFixed(0)} ms` : 'hauteur du saut', x + pad + bw + pw * 0.03, cy - pw * 0.02);
+  ctx.fillText(cur && !inAir ? `vol ${(cur.flight * 1000).toFixed(0)} ms` : an.broad ? 'distance' : 'hauteur du saut', x + pad + bw + pw * 0.03, cy - pw * 0.02);
   // graphique hauteur de hanche
   cy += pw * 0.12;
   const gx = x + pad, gw = pw - pad * 2, gy = cy, gh = chartH;
@@ -477,15 +496,16 @@ function drawJumpPanel(ctx, data, an, i, u) {
   ctx.fillText('hauteur de hanche', gx, gy - pw * 0.02);
   // liste des sauts
   cy = gy + gh + pad + rowH * 0.6;
-  const best = js.length ? Math.max(...js.map((j) => j.height)) : 0;
+  const best = js.length ? Math.max(...js.map((j) => (an.broad ? j.distance || 0 : j.height))) : 0;
   js.slice(0, 8).forEach((j) => {
     const shown = i > j.g1;
-    ctx.fillStyle = j.height === best && shown ? C.orange : C.blue;
+    const jv = an.broad ? j.distance || 0 : j.height;
+    ctx.fillStyle = jv === best && shown ? C.orange : C.blue;
     ctx.beginPath(); ctx.arc(x + pad + rowH * 0.18, cy - rowH * 0.18, rowH * 0.16, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = C.white; ctx.textAlign = 'left'; ctx.font = `500 ${rowH * 0.5}px ${FONT}`;
     ctx.fillText(`Saut ${j.index}`, x + pad + rowH * 0.5, cy);
     ctx.textAlign = 'right'; ctx.font = `700 ${rowH * 0.5}px ${FONT}`;
-    ctx.fillText(shown ? `${(j.height * 100).toFixed(1)} cm` : '–', x + pw - pad, cy);
+    ctx.fillText(shown && Number.isFinite(jv) ? `${(jv * 100).toFixed(an.broad ? 0 : 1)} cm` : '–', x + pw - pad, cy);
     cy += rowH;
   });
   ctx.fillStyle = C.white; ctx.font = `${pw * 0.05}px ${FONT_TITLE}`; ctx.textAlign = 'right';
