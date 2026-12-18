@@ -21,6 +21,14 @@ Tout tourne **dans le téléphone** : aucun serveur, aucune clé API, la vidéo 
 
 Les critères et leurs seuils sont dans `js/movements.js` (cible `ok`, zone `warn` = limite, au-delà = à corriger).
 
+## Nouveautés v6
+- **Plus besoin de filmer de profil** : l'angle de la caméra est détecté tout seul (ou choisi sur l'accueil).
+  De face ou de dos, l'app mesure ce qu'on ne voit que de face : barre de niveau, ouverture des coudes,
+  avant-bras verticaux, symétrie des bras, genoux qui rentrent, bassin décalé, largeur de prise.
+- Vue de face : bandeau en haut (courbe, vitesse, angles en direct) pour laisser le corps visible.
+- **Point mort** : repéré sur chaque rep (hauteur et vitesse), affiché sur la vidéo.
+- Rapport : « N/M contrôles validés ».
+
 ## Nouveautés v5
 - **Liste déroulante** des mouvements, rangés par famille.
 - Nouveaux mouvements : front squat, zercher squat, RDL, développé incliné, power clean, épaulé suspendu,

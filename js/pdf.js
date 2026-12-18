@@ -1,5 +1,5 @@
 // Rapport d'une page (PDF A4) à la DA BEN&FIT : ce que tu envoies à l'athlète.
-import { MOVEMENTS, DOSE, DEFAULT_DRILLS } from './movements.js';
+import { MOVEMENTS, DOSE, DEFAULT_DRILLS, checksFor } from './movements.js';
 import { drawFrame } from './render.js';
 import { seek } from './tracker.js';
 
@@ -277,7 +277,7 @@ async function liftPage(ctx, an, data, video, athlete) {
 
   // points forts / correction
   const okRows = s.rows.filter((r) => r.worst === 'ok');
-  const def = (id) => mv.checks.find((c) => c.id === id);
+  const def = (id) => checksFor(an.movement, an.view).find((c) => c.id === id);
   const avg = (vals) => { const v = vals.filter(Number.isFinite); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN; };
   const strengths = okRows.slice(0, 2).map((r) => ({ title: r.label, text: `${def(r.id).fmt(avg(r.values))} en moyenne · cible ${r.target}` }));
   if (strengths.length < 2 && n > 1) {

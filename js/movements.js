@@ -724,3 +724,76 @@ const GROUPS = {
   'Sauts': ['cmj', 'broad'],
 };
 for (const [g, ids] of Object.entries(GROUPS)) for (const id of ids) { const m = MOVEMENTS[id]; MOVEMENT_LIST.push({ id, name: m.name, group: g, kind: m.kind, view: m.view }); }
+
+// ------------------------------------------------------------------ VUE DE FACE (v6)
+// De face ou de dos, on ne voit pas les angles de profil : on garde les critères qui restent justes
+// et on ajoute ceux qu'on ne voit QUE de face (barre de niveau, coudes ouverts, genoux qui rentrent, symétrie).
+const FRONT_OK = new Set(['depth', 'lowering', 'descent', 'elbowLock', 'elbowBottom', 'hipShoot', 'deadHang', 'chinOver', 'fullExt', 'fullCurl',
+  'noLegs', 'powerCatch', 'catchDepth', 'drop', 'turnover', 'maxH', 'peakVel', 'holdT', 'concT', 'rdlDepth', 'sway', 'hipsDown', 'deadHang', 'stretch', 'kneeLock']);
+const xdeg = (a, b, c) => ang(a, b, c);
+const FAM = (id) => {
+  if (['bench', 'inclinebench', 'pushup'].includes(id)) return 'press-lying';
+  if (['ohp', 'pushpress', 'jerk'].includes(id)) return 'press-over';
+  if (['squat', 'frontsquat', 'zercher'].includes(id)) return 'squat';
+  if (['deadlift', 'rdl'].includes(id)) return 'hinge';
+  if (MOVEMENTS[id] && MOVEMENTS[id].oly) return 'oly';
+  if (['pullup', 'row', 'curl'].includes(id)) return 'upper';
+  return 'other';
+};
+const levelOf = (P, a, b, tr) => { let mx = 0; for (let i = a; i <= b; i++) mx = Math.max(mx, Math.abs(P.L[i].y - P.R[i].y)); return (mx / tr.ppm) * 100; };
+const FRONT_CHECKS = [
+  { id: 'barLevel', fam: ['press-lying', 'press-over', 'hinge', 'oly'], label: 'Barre de niveau', unit: 'cm', target: '≤ 3 cm d’écart gauche/droite', fmt: fmt.cmAbs,
+    compute: (m, { tr }) => levelOf({ L: tr.L.Wr, R: tr.R.Wr }, m.start, m.end ?? m.peak, tr), ok: [0, 3], warn: [3, 5],
+    cueWarn: 'barre un peu penchée', cueFix: 'un côté pousse plus que l’autre', drill: 'Barre de niveau : regarde un point fixe, pousse égal des deux mains. Travaille aussi en haltères pour équilibrer.' },
+  { id: 'shoulderLevel', fam: ['squat'], label: 'Épaules de niveau', unit: 'cm', target: '≤ 3 cm d’écart', fmt: fmt.cmAbs,
+    compute: (m, { tr }) => levelOf({ L: tr.L.Sh, R: tr.R.Sh }, m.start, m.end, tr), ok: [0, 3], warn: [3, 5],
+    cueWarn: 'barre un peu penchée', cueFix: 'tu bascules d’un côté', drill: 'Pousse égal sur les deux pieds, barre bien centrée sur le dos.' },
+  { id: 'elbowFlare', fam: ['press-lying'], label: 'Ouverture des coudes (en bas)', unit: '°', target: '30–65°', fmt: fmt.deg,
+    compute: (m, { tr }) => { const i = m.bottom ?? m.peak; return (xdeg(tr.L.El[i], tr.L.Sh[i], tr.L.Hip[i]) + xdeg(tr.R.El[i], tr.R.Sh[i], tr.R.Hip[i])) / 2; },
+    ok: [30, 65], warn: [65, 75], cueWarn: 'coudes un peu ouverts', cueFix: 'les coudes s’ouvrent trop',
+    drill: 'Coudes serrés à ~45° du buste en descendant : pense « plier la barre ». Ça protège les épaules et pousse plus fort.' },
+  { id: 'forearmVert', fam: ['press-lying', 'press-over'], label: 'Avant-bras verticaux', unit: '°', target: '≤ 15°', fmt: fmt.deg,
+    compute: (m, { tr }) => { const i = m.bottom ?? m.start; const f = (S) => Math.atan2(Math.abs(S.Wr[i].x - S.El[i].x), Math.abs(S.El[i].y - S.Wr[i].y)) * DEG; return Math.max(f(tr.L), f(tr.R)); },
+    ok: [0, 15], warn: [15, 25], cueWarn: 'avant-bras un peu inclinés', cueFix: 'prise trop large ou trop serrée', drill: 'Ajuste la prise : en bas, les avant-bras doivent être à la verticale, poignets au-dessus des coudes.' },
+  { id: 'elbowSym', fam: ['press-lying', 'press-over', 'upper'], label: 'Symétrie des bras', unit: '°', target: '≤ 10° d’écart', fmt: fmt.deg,
+    compute: (m, { tr }) => { let mx = 0; for (let i = m.start; i <= (m.end ?? m.peak); i++) mx = Math.max(mx, Math.abs(ang(tr.L.Sh[i], tr.L.El[i], tr.L.Wr[i]) - ang(tr.R.Sh[i], tr.R.El[i], tr.R.Wr[i]))); return mx; },
+    ok: [0, 10], warn: [10, 18], cueWarn: 'un bras en retard', cueFix: 'un bras travaille plus que l’autre', drill: 'Ajoute du travail unilatéral (haltères) et filme-toi de face pour garder les deux bras ensemble.' },
+  { id: 'kneeValgus', fam: ['squat', 'hinge', 'oly', 'other'], label: 'Genoux dans l’axe des pieds', unit: '', target: 'écart genoux / pieds ≥ 0,9', fmt: fmt.ratio,
+    compute: (m, { tr }) => { const i = m.bottom ?? m.cat ?? m.peak; const kn = Math.abs(tr.L.Kn[i].x - tr.R.Kn[i].x), an = Math.abs(tr.L.An[i].x - tr.R.An[i].x); return an > 5 ? kn / an : NaN; },
+    ok: [0.9, 5], warn: [0.8, 0.9], cueWarn: 'genoux qui rentrent un peu', cueFix: 'les genoux rentrent vers l’intérieur',
+    drill: 'Genoux vers l’extérieur, dans l’axe des orteils. Échauffe avec 2 × 10 squats mini-band au-dessus des genoux.' },
+  { id: 'hipShift', fam: ['squat', 'hinge'], label: 'Bassin centré', unit: 'cm', target: '≤ 4 cm de décalage', fmt: fmt.cmAbs,
+    compute: (m, { tr }) => { const i = m.bottom ?? m.peak; const hip = (tr.L.Hip[i].x + tr.R.Hip[i].x) / 2, ft = (tr.L.An[i].x + tr.R.An[i].x) / 2; return (Math.abs(hip - ft) / tr.ppm) * 100; },
+    ok: [0, 4], warn: [4, 7], cueWarn: 'léger décalage du bassin', cueFix: 'tu te décales d’un côté en bas', drill: 'Travail unilatéral (fentes, split squats) et mobilité de hanche du côté le plus raide.' },
+  { id: 'gripWidth', fam: ['press-lying', 'press-over', 'oly', 'hinge'], label: 'Largeur de prise', unit: '×', target: 'repère', info: true, fmt: (v) => `${v.toFixed(1)}× épaules`,
+    compute: (m, { tr }) => { const i = m.start; const sw = Math.abs(tr.L.Sh[i].x - tr.R.Sh[i].x); return sw > 5 ? Math.abs(tr.L.Wr[i].x - tr.R.Wr[i].x) / sw : NaN; },
+    infoText: (v) => { const x = v.filter(Number.isFinite); return x.length ? `${(x.reduce((a, b) => a + b, 0) / x.length).toFixed(1)} × la largeur d’épaules` : ''; } },
+];
+const _cache = new Map();
+/** Critères utilisés selon l'angle de la caméra ('side' ou 'front'). */
+export function checksFor(id, view) {
+  const m = MOVEMENTS[id];
+  if (!m) return [];
+  if (view !== 'front') return m.checks;
+  const key = id + '@front';
+  if (!_cache.has(key)) {
+    const fam = FAM(id);
+    const keep = m.checks.filter((c) => FRONT_OK.has(c.id));
+    const extra = FRONT_CHECKS.filter((c) => c.fam.includes(fam));
+    const scored = [...keep.filter((c) => !c.info), ...extra.filter((c) => !c.info)];
+    const info = [...extra.filter((c) => c.info), ...keep.filter((c) => c.info)];
+    _cache.set(key, [...scored, ...info]);
+  }
+  return _cache.get(key);
+}
+for (const id of Object.keys(MOVEMENTS)) if (MOVEMENTS[id].kind !== 'jump' && MOVEMENTS[id].view === 'de profil') MOVEMENTS[id].view = 'de profil ou de face';
+
+Object.assign(DOSE, {
+  barLevel: '3 × 8 développés aux haltères, en gardant les deux mains à la même hauteur',
+  shoulderLevel: '3 × 8 split squats par jambe, charge légère',
+  elbowFlare: '3 × 8 reps à 60 % en pensant « plier la barre », coudes à 45°',
+  forearmVert: '3 × 6 reps à 60 % en ajustant la prise (avant-bras verticaux en bas)',
+  elbowSym: '3 × 8 reps unilatérales aux haltères, côté faible en premier',
+  kneeValgus: '2 × 10 squats mini-band au-dessus des genoux + 3 × 8 squats gobelet',
+  hipShift: '3 × 8 fentes bulgares par jambe + mobilité de hanche côté raide',
+});

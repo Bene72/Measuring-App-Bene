@@ -1,5 +1,5 @@
 // Dessin de la vidéo annotée (squelette, trajet de barre, panneau de données) + export
-import { MOVEMENTS } from './movements.js';
+import { MOVEMENTS, checksFor } from './movements.js';
 
 export const C = {
   navy: '#0A206B', blue: '#2E6BFF', white: '#FFFFFF', orange: '#FF7A1A', red: '#FF3B3B',
@@ -26,6 +26,13 @@ const CHECK_VIS = {
   kneeLock: { seg: ['thigh', 'shin'], at: ['lock'] }, depth: { seg: ['thigh'], at: ['bottom'] },
   torsoBottom: { seg: ['torso'], at: ['bottom'] }, heel: { seg: ['foot'], at: ['start'] }, descent: { seg: [], at: ['bottom'] },
   dxKnee: { bar: true, at: ['kneePass'] }, loop: { bar: true, at: ['pv'] }, dxCatch: { bar: true, at: ['cat'] },
+  // vue de face
+  barLevel: { bar: true, seg: ['arm'], at: ['bottom', 'peak'] }, elbowFlare: { seg: ['arm'], at: ['bottom', 'peak'] },
+  forearmVert: { seg: ['arm'], at: ['bottom', 'start'] }, elbowSym: { seg: ['arm'], at: ['top', 'peak'] },
+  kneeValgus: { seg: ['thigh', 'shin'], at: ['bottom', 'cat', 'peak'] }, hipShift: { seg: ['torso'], at: ['bottom', 'peak'] },
+  shoulderLevel: { seg: ['torso'], at: ['bottom', 'peak'] }, powerCatch: { seg: ['thigh'], at: ['cat'] },
+  softKnees: { seg: ['thigh', 'shin'], at: ['bottom'] }, hipsBack: { seg: ['torso'], at: ['bottom'] }, rdlDepth: { bar: true, at: ['bottom'] },
+  elbowsUp: { seg: ['arm'], at: ['bottom'] },
 };
 const RANK = { fix: 3, warn: 2, ok: 1 };
 
@@ -50,7 +57,7 @@ export function formState(an, i) {
     }
     if (vis.bar && (!out.bar || RANK[c.status] > RANK[out.bar])) out.bar = c.status;
     if (c.status !== 'ok' && (!out.worst || RANK[c.status] > RANK[out.worst.status])) {
-      const def = mv.checks.find((d) => d.id === c.id);
+      const def = checksFor(an.movement, an.view).find((d) => d.id === c.id);
       out.worst = { status: c.status, label: def.label, cue: c.status === 'fix' ? def.cueFix : def.cueWarn };
     }
   }
@@ -100,7 +107,7 @@ export function drawFrame(ctx, video, data, an, t, opts = {}) {
   const fs = formState(an, i);
 
   // ligne du milieu du pied
-  if (an && an.kind !== 'jump' && an.feetVisible) {
+  if (an && an.kind !== 'jump' && an.view !== 'front' && an.feetVisible) {
     const mx = an.midfootX.slice().sort((a, b) => a - b)[an.midfootX.length >> 1] * sx;
     ctx.save();
     ctx.setLineDash([u * 1.2, u * 1.2]);
@@ -173,7 +180,7 @@ export function drawFrame(ctx, video, data, an, t, opts = {}) {
     ctx.lineCap = 'round';
     for (const [a, b] of LINKS) {
       if ((f.lm[a][3] ?? 1) < 0.25 || (f.lm[b][3] ?? 1) < 0.25) continue;
-      const isNear = LEFT.has(a) === nearLeft && LEFT.has(b) === nearLeft;
+      const isNear = (an && an.view === 'front') || (LEFT.has(a) === nearLeft && LEFT.has(b) === nearLeft);
       const st = fs.seg[a + '-' + b];
       ctx.strokeStyle = isNear ? (st ? SEG_COLOR[st] : C.blue) : 'rgba(46,107,255,0.35)';
       ctx.lineWidth = isNear ? u * 0.9 : u * 0.5;
@@ -189,7 +196,7 @@ export function drawFrame(ctx, video, data, an, t, opts = {}) {
     }
     // repères numérotés (1 coude, 2 épaule/buste, 3 hanche, 4 genou) + angle du coude et du genou
     if (an && an.kind !== 'jump') {
-      const ids = LIVE_JOINTS[an.side === 'l' ? 'l' : 'r'];
+      const ids = an.view === 'front' ? [13, 14, 25, 26] : LIVE_JOINTS[an.side === 'l' ? 'l' : 'r'];
       ids.forEach((k, n) => {
         if ((f.lm[k][3] ?? 1) < 0.35) return;
         const [x, y] = P(k);
@@ -205,6 +212,24 @@ export function drawFrame(ctx, video, data, an, t, opts = {}) {
     }
   }
 
+  // point mort : badge sur la barre au moment où elle ralentit
+  if (an && an.reps) {
+    const r = an.reps.find((x) => x.metrics && x.metrics.stickIdx != null && Math.abs(i - x.metrics.stickIdx) <= Math.round(an.fps * 0.4));
+    if (r) {
+      const p = an.bar[r.metrics.stickIdx];
+      const txt = 'Point mort';
+      ctx.save();
+      ctx.font = `700 ${u * 2.6}px ${FONT}`;
+      const tw = ctx.measureText(txt).width;
+      const bx = p.x * sx + u * 3, by = p.y * sy - u * 7;
+      rr(ctx, bx, by, tw + u * 4.5, u * 4.2, u * 2.1);
+      ctx.fillStyle = 'rgba(255,59,59,0.95)'; ctx.fill();
+      ctx.fillStyle = C.white; ctx.beginPath(); ctx.arc(bx + u * 1.8, by + u * 2.1, u * 0.7, 0, Math.PI * 2); ctx.fill();
+      ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+      ctx.fillText(txt, bx + u * 3.2, by + u * 2.2);
+      ctx.restore();
+    }
+  }
   if (an && an.plate && data.plate) {
     const p = an.bar[i];
     ctx.save();
@@ -216,6 +241,7 @@ export function drawFrame(ctx, video, data, an, t, opts = {}) {
   }
   if (an && !opts.noPanel) {
     if (an.kind === 'jump') drawJumpPanel(ctx, data, an, i, u);
+    else if (an.view === 'front') drawTopPanel(ctx, data, an, i, u);
     else drawPanel(ctx, data, an, i, u, opts);
   }
   if (an && an.kind !== 'jump' && !opts.noTip && fs.judged) drawTip(ctx, fs, u);
@@ -233,7 +259,7 @@ function drawPanel(ctx, data, an, i, u, opts) {
   const pad = pw * 0.06;
   const cr = currentRep(an, i);
   const rep = cr && cr.rep;
-  const checks = mv.checks;
+  const checks = checksFor(an.movement, an.view);
   const rowH = pw * 0.066;
   const curveH = pw * 0.30, velH = pw * 0.10;
   const hasPhase = !!an.phase;
@@ -262,7 +288,7 @@ function drawPanel(ctx, data, an, i, u, opts) {
   ctx.fillText(rep ? String(rep.score) : '—', R, cy + pw * 0.01);
   cy += pw * 0.06;
   ctx.textAlign = 'left'; ctx.fillStyle = C.dim; ctx.font = `600 ${pw * 0.04}px ${FONT}`;
-  ctx.fillText(`${mv.view || 'de profil'} · ${rep ? `rep ${rep.index} sur ${an.reps.length}` : `${an.reps.length} rep${an.reps.length > 1 ? 's' : ''}`}${an.load ? ` · ${an.load} kg` : ''}`, L, cy);
+  ctx.fillText(`${an.view === 'front' ? 'de face' : 'de profil'} · ${rep ? `rep ${rep.index} sur ${an.reps.length}` : `${an.reps.length} rep${an.reps.length > 1 ? 's' : ''}`}${an.load ? ` · ${an.load} kg` : ''}`, L, cy);
   ctx.textAlign = 'right'; ctx.fillText('score /100', R, cy);
 
   // phases (puce active)
@@ -377,7 +403,7 @@ function drawPanel(ctx, data, an, i, u, opts) {
       ctx.fillStyle = C.white; ctx.textAlign = 'left'; ctx.font = `500 ${rowH * 0.5}px ${FONT}`;
       ctx.fillText(lv.label, L + rowH * 0.65, cy);
       ctx.textAlign = 'right'; ctx.font = `700 ${rowH * 0.5}px ${FONT}`;
-      ctx.fillText(Number.isFinite(lv.v) ? `${lv.sign && lv.v > 0 ? '+' : ''}${Math.round(lv.v)}°` : '–', R, cy);
+      ctx.fillText(Number.isFinite(lv.v) ? (lv.unit ? `${lv.v.toFixed(1)}${lv.unit}` : `${lv.sign && lv.v > 0 ? '+' : ''}${Math.round(lv.v)}°`) : '–', R, cy);
       cy += rowH;
     });
     cy += pw * 0.02;
@@ -411,9 +437,97 @@ function drawPanel(ctx, data, an, i, u, opts) {
   ctx.restore();
 }
 
+// Vue de face : bandeau en haut (la personne est au centre de l'image)
+function drawTopPanel(ctx, data, an, i, u) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
+  const mv = MOVEMENTS[an.movement];
+  const m = u * 2.5, x = m, y = m, pw = W - 2 * m;
+  const ph = Math.min(H * 0.3, pw * 0.5);
+  const pad = pw * 0.03;
+  const cr = currentRep(an, i);
+  const rep = cr && cr.rep;
+  ctx.save();
+  rr(ctx, x, y, pw, ph, u * 2.5);
+  ctx.fillStyle = 'rgba(10,32,107,0.86)'; ctx.fill();
+  const colW = pw * 0.56;
+  // colonne gauche : courbe + vitesse
+  const L = x + pad;
+  ctx.fillStyle = C.dim; ctx.font = `600 ${pw * 0.024}px ${FONT}`; ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+  ctx.fillText(an.curveLabel || 'Hauteur de barre', L, y + pad + pw * 0.02);
+  ctx.textAlign = 'right';
+  ctx.fillText(rep ? `rep ${rep.index} sur ${an.reps.length}` : `${an.reps.length} reps`, x + colW - pad, y + pad + pw * 0.02);
+  const gx = L, gy = y + pad + pw * 0.035, gw = colW - 2 * pad, gh = ph * 0.42;
+  const cv = an.curve || an.barH.map((h) => h * 100);
+  let mn = Infinity, mx = -Infinity;
+  for (const h of cv) { if (h < mn) mn = h; if (h > mx) mx = h; }
+  const span = Math.max(5, mx - mn);
+  const X = (k) => gx + (k / (cv.length - 1)) * gw;
+  const Y = (h) => gy + gh - ((h - mn) / span) * gh * 0.86 - gh * 0.07;
+  for (const r of an.reps) if (rep && r.index === rep.index) { ctx.fillStyle = 'rgba(46,107,255,0.2)'; ctx.fillRect(X(r.start), gy, X(r.end) - X(r.start), gh); }
+  ctx.lineWidth = Math.max(1.5, u * 0.45); ctx.lineCap = 'round';
+  for (let k = 1; k < cv.length; k++) {
+    const pt = an.phase ? an.phase[k] : 0;
+    ctx.strokeStyle = pt ? PHASE_COLOR[pt] : 'rgba(255,255,255,0.45)';
+    ctx.beginPath(); ctx.moveTo(X(k - 1), Y(cv[k - 1])); ctx.lineTo(X(k), Y(cv[k])); ctx.stroke();
+  }
+  ctx.strokeStyle = C.orange; ctx.lineWidth = Math.max(2, u * 0.4);
+  ctx.beginPath(); ctx.moveTo(X(i), gy); ctx.lineTo(X(i), gy + gh); ctx.stroke();
+  // vitesse
+  const v = an.vel[i];
+  const vy = gy + gh + ph * 0.3;
+  ctx.textAlign = 'left'; ctx.fillStyle = C.white; ctx.font = `${ph * 0.26}px ${FONT_TITLE}`;
+  const vt = Math.abs(v) < 0.04 ? '0.00' : Math.abs(v).toFixed(2);
+  ctx.fillText(vt, L, vy);
+  const vw = ctx.measureText(vt).width;
+  ctx.font = `700 ${pw * 0.026}px ${FONT}`;
+  ctx.fillStyle = Math.abs(v) < 0.04 ? C.dim : v > 0 ? C.blue : C.orange;
+  const ph3 = an.phase ? an.phase[i] : 0;
+  const names = mv.phaseNames || ['Aller', 'Maintien', 'Retour'];
+  const fc = mv.firstConcentric !== false;
+  const phName = ph3 === 1 ? names[fc ? 0 : 2] : ph3 === 3 ? names[fc ? 2 : 0] : ph3 === 2 ? names[1] : 'barre immobile';
+  ctx.fillText(`m/s · ${phName.toLowerCase()}`, L + vw + pw * 0.015, vy - ph * 0.1);
+  ctx.fillStyle = C.dim; ctx.font = `600 ${pw * 0.024}px ${FONT}`;
+  ctx.fillText(`${mv.name}${an.load ? ' · ' + an.load + ' kg' : ''} · score ${rep ? rep.score : '–'}`, L, vy + ph * 0.1);
+  // colonne droite : en direct
+  const f = data.frames[i];
+  const R0 = x + colW, R = x + pw - pad;
+  ctx.fillStyle = C.white; ctx.font = `700 ${pw * 0.028}px ${FONT}`; ctx.textAlign = 'left';
+  ctx.fillText('En direct', R0, y + pad + pw * 0.02);
+  if (f && f.lm) {
+    const rowH = (ph - pad * 2 - pw * 0.05) / 5;
+    let cy = y + pad + pw * 0.06 + rowH * 0.5;
+    const live = liveAngles(f, an);
+    const P = (k) => f.lm[k];
+    const sw = Math.abs(P(11)[0] - P(12)[0]);
+    live.push({ label: 'Prise', v: sw > 5 ? Math.abs(P(15)[0] - P(16)[0]) / sw : NaN, unit: '×' });
+    live.forEach((lv, k) => {
+      numBadge(ctx, R0 + rowH * 0.22, cy - rowH * 0.15, rowH * 0.22, k + 1);
+      ctx.fillStyle = C.white; ctx.textAlign = 'left'; ctx.font = `500 ${rowH * 0.42}px ${FONT}`;
+      ctx.fillText(lv.label, R0 + rowH * 0.55, cy);
+      ctx.textAlign = 'right'; ctx.font = `700 ${rowH * 0.42}px ${FONT}`;
+      ctx.fillText(Number.isFinite(lv.v) ? (lv.unit ? `${lv.v.toFixed(1)}${lv.unit}` : `${Math.round(lv.v)}°`) : '–', R, cy);
+      cy += rowH;
+    });
+  }
+  ctx.fillStyle = C.white; ctx.font = `${pw * 0.03}px ${FONT_TITLE}`; ctx.textAlign = 'right';
+  ctx.fillText('BEN&FIT', R, y + ph - pad * 0.6);
+  ctx.restore();
+}
+
 // angles en direct : 1 coude, 2 buste, 3 hanche, 4 genou (côté caméra)
 const LIVE_JOINTS = { l: [13, 11, 23, 25], r: [14, 12, 24, 26] };
 function liveAngles(f, an) {
+  if (an.view === 'front') {
+    const P = (k) => f.lm[k];
+    const flare = (angAt(P(13), P(11), P(23)) + angAt(P(14), P(12), P(24))) / 2;
+    const lvl = an.ppm ? (Math.abs(P(15)[1] - P(16)[1]) / an.ppm) * 100 : NaN;
+    return [
+      { label: 'Coude gauche', v: angAt(P(11), P(13), P(15)) },
+      { label: 'Coude droit', v: angAt(P(12), P(14), P(16)) },
+      { label: 'Ouverture coudes', v: flare },
+      { label: 'Niveau barre', v: lvl, unit: ' cm' },
+    ];
+  }
   const s = an.side === 'l' ? [11, 13, 15, 23, 25, 27] : [12, 14, 16, 24, 26, 28];
   const [sh, el, wr, hip, kn, ank] = s.map((k) => f.lm[k]);
   const torsoA = (Math.atan2((sh[0] - hip[0]) * (an.facing || 1), hip[1] - sh[1]) * 180) / Math.PI;

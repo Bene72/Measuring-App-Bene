@@ -1,7 +1,7 @@
 // BEN&FIT · Analyse des reps — moteur d'analyse (pur JS, sans dépendance)
 // data = { frames:[{t, lm, wlm, bar}|null] sur une grille régulière, fps (images par seconde de VIDÉO),
 //          timeScale (1 = temps réel, 8 = ralenti x8), raw (images brutes), plate {cx,cy,r}, plateDiam (m) }
-import { MOVEMENTS } from './movements.js';
+import { MOVEMENTS, checksFor } from './movements.js';
 
 export const J = {
   nose: 0, lSh: 11, rSh: 12, lEl: 13, rEl: 14, lWr: 15, rWr: 16,
@@ -86,18 +86,43 @@ function series(frames, idx, minVis = 0.3) {
   return { xs, ys, vs };
 }
 
+// Angle de la caméra : de profil (épaules superposées) ou de face / de dos (épaules écartées)
+export function detectView(frames) {
+  const r = [];
+  for (const f of frames) {
+    if (!f || !f.lm) continue;
+    const l = f.lm[11], rr = f.lm[12], lh = f.lm[23], rh = f.lm[24];
+    if ((l[3] ?? 1) < 0.4 || (rr[3] ?? 1) < 0.4) continue;
+    const sw = Math.abs(l[0] - rr[0]);
+    const torso = Math.hypot((l[0] + rr[0]) / 2 - (lh[0] + rh[0]) / 2, (l[1] + rr[1]) / 2 - (lh[1] + rh[1]) / 2);
+    if (torso > 1) r.push(sw / torso);
+  }
+  const m = median(r);
+  return Number.isFinite(m) && m > 0.42 ? 'front' : 'side';
+}
+
 export function buildTrack(frames, fps, opts = {}) {
+  const view = opts.view === 'front' || opts.view === 'side' ? opts.view : detectView(frames);
   const side = pickSide(frames);
   const s = side;
   const names = ['Sh', 'El', 'Wr', 'Hip', 'Kn', 'An', 'He', 'Ft'];
   const w = oddWin(fps, 0.1);
-  const track = { side, n: frames.length, fps };
+  const track = { side, n: frames.length, fps, view };
   const visAvg = {};
+  const sm = (raw) => { const x = smooth(interpolate(raw.xs), w), y = smooth(interpolate(raw.ys), w); return x.map((xx, i) => ({ x: xx, y: y[i] })); };
+  track.L = {}; track.R = {};
   for (const nm of names) {
-    const raw = series(frames, J[s + nm]);
-    const x = smooth(interpolate(raw.xs), w), y = smooth(interpolate(raw.ys), w);
-    track[nm] = x.map((xx, i) => ({ x: xx, y: y[i] }));
-    visAvg[nm] = raw.vs.reduce((a, b) => a + b, 0) / Math.max(1, raw.vs.length);
+    const rl = series(frames, J['l' + nm]), rr = series(frames, J['r' + nm]);
+    track.L[nm] = sm(rl); track.R[nm] = sm(rr);
+    if (view === 'front') {
+      // de face : on suit le milieu gauche/droite
+      track[nm] = track.L[nm].map((p, i) => ({ x: (p.x + track.R[nm][i].x) / 2, y: (p.y + track.R[nm][i].y) / 2 }));
+      visAvg[nm] = (rl.vs.reduce((a, b) => a + b, 0) + rr.vs.reduce((a, b) => a + b, 0)) / Math.max(1, rl.vs.length * 2);
+    } else {
+      const raw = s === 'l' ? rl : rr;
+      track[nm] = s === 'l' ? track.L[nm] : track.R[nm];
+      visAvg[nm] = raw.vs.reduce((a, b) => a + b, 0) / Math.max(1, raw.vs.length);
+    }
   }
   track.visAvg = visAvg;
 
@@ -116,6 +141,22 @@ export function buildTrack(frames, fps, opts = {}) {
   if (opts.plate && track.Bar) {
     track.ppm = opts.plate.r / (opts.plateDiam / 2);
     track.scaleSource = 'disque';
+  } else if (view === 'front' && !opts.preferHeight) {
+    // de face : largeur d'épaules (dans le plan de l'image, peu déformée)
+    const ratios = [];
+    frames.forEach((f) => {
+      if (!f || !f.lm || !f.wlm) return;
+      const px = Math.hypot(f.lm[11][0] - f.lm[12][0], f.lm[11][1] - f.lm[12][1]);
+      const m = Math.hypot(f.wlm[11][0] - f.wlm[12][0], f.wlm[11][1] - f.wlm[12][1], f.wlm[11][2] - f.wlm[12][2]);
+      if (m > 0.2 && px > 10) ratios.push(px / m);
+    });
+    track.ppm = median(ratios);
+    track.scaleSource = 'épaules';
+    if (!Number.isFinite(track.ppm) && opts.heightM > 1) {
+      const hs = frames.map((f) => (f && f.lm ? Math.hypot(f.lm[J[s + 'He']][0] - f.lm[0][0], f.lm[J[s + 'He']][1] - f.lm[0][1]) : NaN));
+      track.ppm = percentile(hs, 90) / (0.935 * opts.heightM);
+      track.scaleSource = 'taille';
+    }
   } else if (opts.heightM > 1) {
     // taille de l'athlète : du nez au talon ≈ 93,5 % de la taille, quand il est debout
     // distance nez → talon (marche debout, allongé ou suspendu)
@@ -146,7 +187,7 @@ export function buildTrack(frames, fps, opts = {}) {
   // Sol : position basse des pieds
   const footY = track.He.map((p, i) => Math.max(p.y, track.An[i].y, track.Ft[i].y));
   track.floorY = percentile(footY, 60);
-  track.facing = Math.sign(median(track.Ft.map((p, i) => p.x - track.He[i].x))) || 1;
+  track.facing = view === 'front' ? 1 : Math.sign(median(track.Ft.map((p, i) => p.x - track.He[i].x))) || 1;
   track.midfootX = track.He.map((p, i) => (p.x + track.Ft[i].x) / 2);
   track.feetVisible = visAvg.He > 0.5 && visAvg.Ft > 0.5;
   return track;
@@ -227,7 +268,21 @@ function repMetrics(mv, ph, rep, ctx) {
     hip: ang3(tr.Sh[i], tr.Hip[i], tr.Kn[i]), torso: torsoAt(i),
   });
   const bot = cl(k.bottom), top = cl(k.top);
+  // point mort : la barre ralentit nettement pendant la montée, puis repart
+  let stick = null;
+  if (!mv.oly && b - a > 6) {
+    let p1 = -1;
+    for (let i = a + 1; i < b; i++) if (vel[i] > 0.12 && vel[i] >= vel[i - 1] && vel[i] >= vel[i + 1]) { p1 = i; break; }
+    if (p1 > 0) {
+      let mn = p1;
+      for (let i = p1; i <= b - 2; i++) if (vel[i] < vel[mn]) mn = i;
+      let after = 0;
+      for (let i = mn; i <= b; i++) after = Math.max(after, vel[i]);
+      if (mn > p1 && mn < b - 2 && vel[mn] < 0.8 * vel[p1] && after > vel[mn] * 1.15) stick = mn;
+    }
+  }
   return {
+    stickIdx: stick, stickH: stick != null ? (barH[stick] - barH[a]) * 100 : NaN, stickVel: stick != null ? vel[stick] : NaN,
     conStart: a, conEnd: b, peakIdx: pv, bottomIdx: bot, topIdx: top,
     rom: rom * 100, meanVel: tCon > 0.05 ? rom / tCon : NaN, peakVel: vel[pv], tCon,
     duration: ((rep.open ? rep.end : (ph.ret ?? rep.end)) - rep.start) / fps,
@@ -247,7 +302,8 @@ export function analyze(data, movementId, opts = {}) {
   }
   if (mv.kind === 'jump') return analyzeJumps(data, movementId, opts);
 
-  const tr = buildTrack(frames, fps, { plate: data.plate, plateDiam: data.plateDiam || 0.45, heightM: data.heightM });
+  const tr = buildTrack(frames, fps, { plate: data.plate, plateDiam: data.plateDiam || 0.45, heightM: data.heightM, view: data.view });
+  const CK = checksFor(movementId, tr.view);
   const Hf = (p) => (tr.floorY - p.y) / tr.ppm; // hauteur au-dessus du sol (m)
   const barPts = tr.Bar && mv.usesPlate ? tr.Bar : tr[mv.barJoint];
   const barH = barPts.map(Hf);
@@ -283,8 +339,8 @@ export function analyze(data, movementId, opts = {}) {
   const curve = curveRaw.map((v) => (v - cmin) * 100);
 
   const repResults = reps.map((rep, i) => {
-    const phases = mv.phases(rep, ctx);
-    const checks = mv.checks.map((c) => {
+    const phases = { start: rep.start, end: rep.end, peak: rep.peak, ...mv.phases(rep, ctx) };
+    const checks = CK.map((c) => {
       const value = c.compute(phases, ctx);
       const status = c.info ? (Number.isFinite(value) ? 'info' : 'na') : statusOf(value, c.ok, c.warn);
       return { id: c.id, value, status };
@@ -306,25 +362,25 @@ export function analyze(data, movementId, opts = {}) {
   const m1 = repResults[0]?.metrics?.meanVel;
   repResults.forEach((r) => { if (r.metrics) r.metrics.meanLoss = m1 ? (1 - r.metrics.meanVel / m1) * 100 : NaN; });
 
-  const summary = summarize(mv, repResults, tr, opts);
+  const summary = summarize(mv, repResults, tr, opts, CK);
   return {
     kind: 'lift', movement: movementId, fps, side: tr.side, ppm: tr.ppm, floorY: tr.floorY, facing: tr.facing,
     feetVisible: tr.feetVisible, barH, vel, hipH, bar: barPts, midfootX: tr.midfootX, plate: !!tr.Bar && mv.usesPlate,
     curve, phase, curveLabel: mv.curveLabel || 'Hauteur de la barre', heightM: data.heightM || null,
-    scaleSource: tr.scaleSource, reps: repResults, summary, load: opts.load || null, createdAt: Date.now(),
+    scaleSource: tr.scaleSource, view: tr.view, reps: repResults, summary, load: opts.load || null, createdAt: Date.now(),
   };
 }
 
-function summarize(mv, reps, tr, opts) {
+function summarize(mv, reps, tr, opts, CK) {
   const warnings = [];
   if (!tr.feetVisible) warnings.push("Pieds peu visibles : les hauteurs et la position du milieu du pied sont moins fiables. Filme avec les pieds dans le cadre.");
-  if (mv.usesPlate && !tr.Bar) warnings.push('Disque non suivi : la barre est estimée par les poignets (moins précis). Touche le disque au début pour un vrai trajet de barre.');
+  if (mv.usesPlate && !tr.Bar && tr.view !== 'front') warnings.push('Disque non suivi : la barre est estimée par les poignets (moins précis). Touche le disque au début pour un vrai trajet de barre.');
   if (tr.Bar && tr.barLost > 0.15) warnings.push(`Le disque a été perdu sur ${Math.round(tr.barLost * 100)} % de la vidéo : vérifie qu'il reste visible et net.`);
   if (!tr.Bar && tr.visAvg.Wr < 0.5 && mv.barJoint === 'Wr') warnings.push('Poignets mal suivis : la trajectoire de barre est approximative.');
   if (!reps.length) {
     return { verdict: "Aucune rep complète détectée. Vérifie que la vidéo montre le mouvement en entier (départ → retour) et que le bon mouvement est choisi.", fixes: [], works: [], rows: [], avgScore: 0, warnings, repCount: 0 };
   }
-  const rows = mv.checks.map((c) => {
+  const rows = CK.map((c) => {
     const vals = reps.map((r) => r.checks.find((x) => x.id === c.id));
     const sts = vals.map((v) => v.status);
     const worst = sts.includes('fix') ? 'fix' : sts.includes('warn') ? 'warn' : sts.every((s) => s === 'na') ? 'na' : c.info ? 'info' : 'ok';
@@ -343,7 +399,7 @@ function summarize(mv, reps, tr, opts) {
     .map((r) => ({ r, w: r.statuses.reduce((a, s) => a + (weight[s] || 0), 0) }))
     .sort((a, b) => b.w - a.w);
   const fixes = ranked.slice(0, 3).map(({ r }) => {
-    const c = mv.checks.find((x) => x.id === r.id);
+    const c = CK.find((x) => x.id === r.id);
     return { label: r.label, cue: c.drill || c.cueFix, level: r.worst };
   });
   const works = rows.filter((r) => r.worst === 'ok').map((r) => r.label);

@@ -35,7 +35,7 @@ export function slim(an, thumb) {
     kind: an.kind, createdAt: an.createdAt, movement: an.movement, load: an.load, thumb,
     feetVisible: an.feetVisible, plate: an.plate, sampleRate: an.sampleRate,
     reps: (an.reps || []).map((r) => ({ index: r.index, score: r.score, peakVel: r.peakVel, velDrop: r.velDrop, checks: r.checks, metrics: r.metrics, tempo: r.tempo })),
-    athlete: an.athlete, scaleSource: an.scaleSource, broad: an.broad, ppm: an.ppm, heightM: an.heightM, curveLabel: an.curveLabel,
+    athlete: an.athlete, scaleSource: an.scaleSource, broad: an.broad, view: an.view, ppm: an.ppm, heightM: an.heightM, curveLabel: an.curveLabel,
     ...seriesFor(an),
     jumps: (an.jumps || []).map((j) => ({ ...j })),
     summary: an.summary,

@@ -1,4 +1,4 @@
-import { MOVEMENTS, MOVEMENT_LIST } from './movements.js';
+import { MOVEMENTS, MOVEMENT_LIST, checksFor } from './movements.js';
 import { analyze } from './analysis.js';
 import { loadVideo, trackVideo, resample, seek, sampleRate, LiveSession } from './tracker.js';
 import { drawFrame, exportVideo, C } from './render.js';
@@ -83,7 +83,7 @@ function renderGroups() {
   sel.value = state.movement;
   const m = mv();
   const k = m.kind === 'jump' ? (m.broad ? 'broad' : 'jump') : m.oly ? 'oly' : 'lift';
-  $('#moveHint').textContent = `À filmer ${m.view || 'de profil'}.` + (m.hang ? ' Départ barre au-dessus des genoux.' : '') + (m.broad ? ' Indique la taille de l’athlète : elle sert de règle pour la distance.' : '');
+  $('#moveHint').textContent = `À filmer ${m.view || 'de profil'}.` + (m.kind !== 'jump' ? ' De face, l’app mesure aussi la barre de niveau, les coudes et les genoux.' : '') + (m.hang ? ' Départ barre au-dessus des genoux.' : '') + (m.broad ? ' Indique la taille de l’athlète : elle sert de règle pour la distance.' : '');
   $('#tipsList').innerHTML = TIPS[k].map((t) => `<li>${t}</li>`).join('');
   $('#loadField').hidden = m.kind === 'jump';
 }
@@ -98,6 +98,7 @@ pref('#lite', 'bf-lite', false);
 pref('#beep', 'bf-beep', true);
 pref('#plateDiam', 'bf-plate', '45');
 pref('#athlete', 'bf-athlete', '');
+pref('#camView', 'bf-view', 'auto');
 pref('#height', 'bf-height', '');
 const plateDiam = () => Math.max(0.1, (parseFloat($('#plateDiam').value) || 45) / 100);
 const heightM = () => { const v = parseFloat($('#height').value); return v >= 120 && v <= 230 ? v / 100 : null; };
@@ -211,7 +212,7 @@ async function runImport(file) {
     setWork(1, 'Calcul des reps…');
     const data = {
       frames: resample(res.poses, res.bars, res.duration, GRID_FPS), fps: GRID_FPS, timeScale,
-      raw: res.poses, plate, plateDiam: plateDiam(), heightM: heightM(), width: W, height: H, duration: res.duration,
+      raw: res.poses, plate, plateDiam: plateDiam(), heightM: heightM(), view: $('#camView').value, width: W, height: H, duration: res.duration,
       rate: sampleRate(res.poses) * timeScale,
     };
     await finish(video, data, movement);
@@ -427,7 +428,7 @@ $('#btnRec').onclick = async () => {
       }
       const data = {
         frames: resample(rec.poses, rec.bars, duration, GRID_FPS), fps: GRID_FPS, timeScale: 1,
-        raw: rec.poses, plate: L.plate, plateDiam: plateDiam(), heightM: heightM(), width: rec.width, height: rec.height, duration,
+        raw: rec.poses, plate: L.plate, plateDiam: plateDiam(), heightM: heightM(), view: $('#camView').value, width: rec.width, height: rec.height, duration,
         rate: sampleRate(rec.poses),
       };
       await finish(video, data, movement);
@@ -447,7 +448,7 @@ function liveTick() {
   if (dur < 1.5 || ses.poses.length < 15) return;
   let an;
   try {
-    const data = { frames: resample(ses.poses, ses.bars, dur, GRID_FPS), fps: GRID_FPS, timeScale: 1, raw: ses.poses, plate: L.plate, plateDiam: plateDiam(), heightM: heightM() };
+    const data = { frames: resample(ses.poses, ses.bars, dur, GRID_FPS), fps: GRID_FPS, timeScale: 1, raw: ses.poses, plate: L.plate, plateDiam: plateDiam(), heightM: heightM(), view: $('#camView').value };
     an = analyze(data, state.movement, {});
   } catch (e) { return; }
   if (!an || an.error) return;
@@ -751,7 +752,7 @@ export function renderReport(el, an) {
     return;
   }
   const fmtVal = (row, v) => {
-    const c = m.checks.find((k) => k.id === row.id);
+    const c = checksFor(an.movement, an.view).find((k) => k.id === row.id);
     return Number.isFinite(v) ? c.fmt(v) : '–';
   };
   const n = an.reps.length;
@@ -770,6 +771,7 @@ export function renderReport(el, an) {
 
   <section class="card">
     <h2 class="h">Verdict</h2>
+    ${(() => { const sc = s.rows.filter((r) => r.worst !== 'info' && r.worst !== 'na'); const okN = sc.filter((r) => r.worst === 'ok').length; return sc.length ? `<p class="okcount"><b>${okN}/${sc.length}</b> contrôles validés sur toute la série · filmé ${an.view === 'front' ? 'de face' : 'de profil'}</p>` : ''; })()}
     <p class="verdict">${esc(s.verdict)}</p>
     ${warn}
   </section>
@@ -820,13 +822,14 @@ function measuresTable(an) {
   return `<section class="card">
     <h2 class="h">Les chiffres de chaque rep</h2>
     <div class="tbl-wrap"><table class="tbl measures">
-      <thead><tr><th>Rep</th><th>Course</th><th>V. max</th><th>V. moy. montée</th><th>Montée</th><th>Rep entière</th><th>En bas : genou / coude / buste</th><th>En haut : genou / coude / buste</th></tr></thead>
+      <thead><tr><th>Rep</th><th>Course</th><th>V. max</th><th>V. moy. montée</th><th>Montée</th><th>Rep entière</th><th>Point mort</th><th>En bas : genou / coude / buste</th><th>En haut : genou / coude / buste</th></tr></thead>
       <tbody>${reps.map((r) => { const m = r.metrics; return `<tr><td>Rep ${r.index}</td><td class="v">${f0(m.rom, ' cm')}</td><td class="v">${f2(m.peakVel)} m/s</td><td class="v">${f2(m.meanVel)} m/s</td>
         <td class="v">${Number.isFinite(m.tCon) ? m.tCon.toFixed(2) + ' s' : '–'}</td><td class="v">${Number.isFinite(m.duration) ? m.duration.toFixed(1) + ' s' : '–'}</td>
+        <td class="v">${Number.isFinite(m.stickH) ? `à ${Math.round(m.stickH)} cm · ${m.stickVel.toFixed(2)} m/s` : 'aucun'}</td>
         <td class="v">${ang(m.bottom)}</td><td class="v">${ang(m.top)}</td></tr>`; }).join('')}
-        ${n > 1 ? `<tr class="foot"><td colspan="8">Perte de vitesse 1re → dernière rep : ${Number.isFinite(vd) ? (vd > 0 ? '−' : '+') + Math.abs(Math.round(vd)) + ' % (max)' : '–'} · ${Number.isFinite(loss) ? (loss > 0 ? '−' : '+') + Math.abs(Math.round(loss)) + ' % (moyenne)' : '–'}</td></tr>` : ''}
+        ${n > 1 ? `<tr class="foot"><td colspan="9">Perte de vitesse 1re → dernière rep : ${Number.isFinite(vd) ? (vd > 0 ? '−' : '+') + Math.abs(Math.round(vd)) + ' % (max)' : '–'} · ${Number.isFinite(loss) ? (loss > 0 ? '−' : '+') + Math.abs(Math.round(loss)) + ' % (moyenne)' : '–'}</td></tr>` : ''}
       </tbody></table></div>
-    <p class="hint">Buste : angle par rapport à la verticale (+ = penché en avant). Échelle : ${an.scaleSource === 'disque' ? 'disque' : an.scaleSource === 'taille' ? 'ta taille' : 'segments du corps (indique ta taille pour plus de justesse)'}.</p>
+    <p class="hint">Point mort : endroit de la montée où la barre ralentit le plus avant de repartir (mesuré depuis le bas). Buste : angle par rapport à la verticale (+ = penché en avant). Échelle : ${an.scaleSource === 'disque' ? 'disque' : an.scaleSource === 'taille' ? 'ta taille' : 'segments du corps (indique ta taille pour plus de justesse)'}.</p>
   </section>`;
 }
 
