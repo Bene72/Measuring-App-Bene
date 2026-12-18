@@ -199,3 +199,8 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; min-width: 
 .live-alert { background: rgba(255,59,59,.95) !important; font-size: 22px !important; font-weight: 800 !important; }
 .tbl.compact { min-width: 0; }
 .tbl.compact td, .tbl.compact th { padding-left: 4px; padding-right: 4px; }
+
+.trim { display: flex; flex-direction: column; gap: 6px; }
+.trim-row { display: grid; grid-template-columns: 44px 1fr 56px; gap: 8px; align-items: center; font-size: 13px; font-weight: 600; }
+.trim-row input { accent-color: var(--blue); width: 100%; }
+.trim-row b { text-align: right; font-variant-numeric: tabular-nums; }

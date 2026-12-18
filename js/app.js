@@ -261,9 +261,9 @@ $('#fileRestore').onchange = async (e) => {
 };
 
 // ---------- réglage du disque sur la 1re image (import) ----------
-function askPlate(video, W, H) {
+function askPlate(video, W, H, t0 = 0) {
   return new Promise(async (resolve) => {
-    await seek(video, 0);
+    await seek(video, t0);
     const cv = $('#tapCanvas');
     const s = Math.min(1, 1080 / Math.max(W, H));
     cv.width = Math.round(W * s); cv.height = Math.round(H * s);
@@ -301,13 +301,15 @@ function askPlate(video, W, H) {
 
 // ---------- choix de l'athlète (quand il y a du monde dans le cadre) ----------
 function askAthlete(video, W, H) {
+  // un seul écran : couper la vidéo + (si besoin) toucher l'athlète
   return new Promise(async (resolve) => {
-    await seek(video, 0);
+    const D = video.duration;
+    let t0 = 0, t1 = D, pt = null, showT = 0;
     const cv = $('#tapCanvas');
     const s = Math.min(1, 1080 / Math.max(W, H));
     cv.width = Math.round(W * s); cv.height = Math.round(H * s);
     const ctx = cv.getContext('2d');
-    let pt = null;
+    const fmtT = (t) => t.toFixed(1).replace('.', ',') + ' s';
     const paint = () => {
       ctx.drawImage(video, 0, 0, cv.width, cv.height);
       const u = Math.min(cv.width, cv.height) / 100;
@@ -319,11 +321,15 @@ function askAthlete(video, W, H) {
         ctx.fillStyle = '#fff'; ctx.font = `700 ${u * 3.2}px Inter, sans-serif`; ctx.textAlign = 'center';
         ctx.fillText('athlète', pt.x * s, pt.y * s - u * 3.5);
       }
-      $('#tapMsg').innerHTML = pt ? 'Athlète choisi. Valide, ou touche ailleurs pour changer.' : 'Touche <b>l’athlète à analyser</b> (au milieu du corps)';
-      $('#tapHint').textContent = 'Utile s’il y a d’autres personnes dans le cadre : l’app ne suit que lui. Seul dans le cadre ? Passe.';
-      $('#btnTapSkip').textContent = 'Passer : il est seul dans le cadre';
-      $('#btnTapOk').disabled = !pt;
+      $('#tapMsg').innerHTML = pt ? 'Athlète choisi ✓ Ajuste le début / la fin si besoin, puis continue.' : 'Du monde dans le cadre ? <b>Touche l’athlète</b>. Sinon, continue.';
+      $('#trimStartTxt').textContent = fmtT(t0); $('#trimEndTxt').textContent = fmtT(t1);
+      $('#trimInfo').textContent = `Analyse de ${fmtT(t1 - t0)} sur ${fmtT(D)}. Coupe les moments où tu poses le téléphone ou repars : moins de fausses reps.`;
     };
+    const showAt = async (t) => { showT = t; await seek(video, Math.min(D - 0.03, t)); if (showT === t) paint(); };
+    $('#trimBox').hidden = false;
+    $('#trimStart').value = 0; $('#trimEnd').value = 1000;
+    $('#trimStart').oninput = (e) => { t0 = Math.min((e.target.value / 1000) * D, t1 - 1); e.target.value = (t0 / D) * 1000; showAt(t0); };
+    $('#trimEnd').oninput = (e) => { t1 = Math.max((e.target.value / 1000) * D, t0 + 1); e.target.value = (t1 / D) * 1000; showAt(t1); };
     cv.onpointerdown = (e) => {
       const rect = cv.getBoundingClientRect();
       const k = Math.min(rect.width / cv.width, rect.height / cv.height);
@@ -331,11 +337,21 @@ function askAthlete(video, W, H) {
       pt = { x: (e.clientX - rect.left - ox) / k / s, y: (e.clientY - rect.top - oy) / k / s };
       paint();
     };
+    $('#tapHint').textContent = 'L’athlète touché est le seul suivi, même s’il y a du monde derrière.';
+    $('#btnTapReset').textContent = 'Effacer l’athlète';
     $('#btnTapReset').onclick = () => { pt = null; paint(); };
-    $('#btnTapOk').onclick = () => resolve(pt);
-    $('#btnTapSkip').onclick = () => resolve(null);
+    $('#btnTapOk').textContent = 'Continuer';
+    $('#btnTapOk').disabled = false;
+    $('#btnTapOk').onclick = async () => {
+      $('#trimBox').hidden = true;
+      $('#btnTapReset').textContent = 'Recommencer'; $('#btnTapOk').textContent = 'Valider';
+      $('#btnTapSkip').hidden = false;
+      await seek(video, t0);
+      resolve({ athlete: pt, trim: t0 > 0.05 || t1 < D - 0.05 ? { t0, t1 } : null });
+    };
+    $('#btnTapSkip').hidden = true;
     show('viewTap');
-    paint();
+    await showAt(0);
   });
 }
 
@@ -354,15 +370,15 @@ async function runImport(file) {
     if (video.duration > 120) throw new Error('Vidéo trop longue : garde moins de 2 minutes, un seul mouvement.');
     const W = video.videoWidth, H = video.videoHeight;
     const timeScale = parseFloat($('#slowmo').value) || 1;
-    const athlete = await askAthlete(video, W, H);
-    const plate = m.usesPlate && $('#camView').value !== 'front' ? await askPlate(video, W, H) : null;
+    const { athlete, trim } = await askAthlete(video, W, H);
+    const plate = m.usesPlate && $('#camView').value !== 'front' ? await askPlate(video, W, H, trim ? trim.t0 : 0) : null;
     show('viewWork');
     keepAwake();
     setWork(0, 'Chargement du moteur d’analyse…');
     const rate = 1;
     const target = m.kind === 'jump' ? 60 : m.oly ? 30 : 20;
     const res = await trackVideo(video, {
-      rate, target, plate, athlete,
+      rate, target, plate, athlete, trim,
       complexity: $('#lite').checked ? 0 : 1,
       signal: state.abort.signal,
       onProgress: (p) => setWork(p, 'Suivi du squelette' + (plate ? ' et du disque' : '') + '…'),
@@ -370,7 +386,7 @@ async function runImport(file) {
     setWork(1, 'Calcul des reps…');
     const data = {
       frames: resample(res.poses, res.bars, res.duration, GRID_FPS), fps: GRID_FPS, timeScale,
-      raw: res.poses, plate, plateDiam: plateDiam(), heightM: heightM(), view: $('#camView').value, width: W, height: H, duration: res.duration,
+      raw: res.poses, plate, plateDiam: plateDiam(), heightM: heightM(), view: $('#camView').value, trim, width: W, height: H, duration: res.duration,
       rate: sampleRate(res.poses) * timeScale,
     };
     await finish(video, data, movement);

@@ -677,10 +677,11 @@ export async function exportVideo(video, data, an, { onProgress } = {}) {
   const chunks = [];
   rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
   const done = new Promise((res) => { rec.onstop = res; });
+  const T0 = data.trim ? data.trim.t0 : 0, T1 = data.trim ? data.trim.t1 : data.duration;
   video.pause();
-  video.currentTime = 0;
+  video.currentTime = T0;
   await new Promise((r) => video.addEventListener('seeked', r, { once: true }));
-  drawFrame(ctx, video, data, an, 0);
+  drawFrame(ctx, video, data, an, T0);
   rec.start(250);
   video.playbackRate = 1;
   await video.play();
@@ -688,17 +689,17 @@ export async function exportVideo(video, data, an, { onProgress } = {}) {
     let finished = false;
     const finish = () => { if (!finished) { finished = true; resolve(); } };
     video.addEventListener('ended', finish, { once: true });
-    setTimeout(finish, (data.duration + 5) * 1000); // sécurité
+    setTimeout(finish, (T1 - T0 + 5) * 1000); // sécurité
     const tick = () => {
       if (finished) return;
       drawFrame(ctx, video, data, an, video.currentTime);
-      onProgress && onProgress(video.currentTime / data.duration);
-      if (video.ended || video.currentTime >= data.duration - 0.03) return finish();
+      onProgress && onProgress((video.currentTime - T0) / (T1 - T0 || 1));
+      if (video.ended || video.currentTime >= T1 - 0.03) return finish();
       if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(tick); else requestAnimationFrame(tick);
     };
     tick();
   });
-  drawFrame(ctx, video, data, an, data.duration - 0.01);
+  drawFrame(ctx, video, data, an, Math.min(video.currentTime, T1 - 0.01));
   await new Promise((r) => setTimeout(r, 300));
   rec.stop();
   await done;

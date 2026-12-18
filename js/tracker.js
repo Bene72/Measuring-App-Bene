@@ -166,19 +166,20 @@ export function resample(poses, bars, duration, fps) {
  * Mode rapide : la vidéo est lue et chaque image affichée est analysée (requestVideoFrameCallback).
  * Repli : image par image avec des sauts dans la vidéo.
  */
-export async function trackVideo(video, { rate = 1, target = 20, complexity = 1, plate = null, athlete = null, onProgress, signal } = {}) {
+export async function trackVideo(video, { rate = 1, target = 20, complexity = 1, plate = null, athlete = null, trim = null, onProgress, signal } = {}) {
   const pose = await getPose(complexity);
   const W = video.videoWidth, H = video.videoHeight;
   const framer = makeFramer(W, H, athlete);
   const work = framer.work;
   const duration = video.duration;
+  const T0 = trim ? Math.max(0, trim.t0) : 0, T1 = trim ? Math.min(duration, trim.t1) : duration;
   const follower = plate ? createPlateFollower(W, H, plate) : null;
   const poses = [], bars = [];
   park(video);
 
   if (video.requestVideoFrameCallback) {
     video.pause();
-    await seek(video, 0);
+    await seek(video, T0);
     video.muted = true;
     // 1re image analysée à l'arrêt : chauffe le moteur et mesure sa vitesse
     let R = framer.draw(video);
@@ -190,8 +191,8 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
     r0 = await detect(pose, work, 1, W, H, R) || r0;
     framer.update(r0);
     let infer = (performance.now() - s0) / 1000;
-    if (r0) poses.push({ t: 0, ...r0 });
-    if (follower) bars.push({ t: 0, ...follower.step(video) });
+    if (r0) poses.push({ t: T0, ...r0 });
+    if (follower) bars.push({ t: T0, ...follower.step(video) });
     video.playbackRate = Math.max(0.0625, Math.min(rate, 1 / (target * infer)));
     await new Promise((resolve, reject) => {
       let busy = false, done = false, pending = null, lastTs = 1;
@@ -205,6 +206,7 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
         if (done) return;
         if (signal && signal.aborted) { done = true; video.pause(); reject(new Error('Analyse annulée')); return; }
         const t = meta.mediaTime;
+        if (t >= T1) { video.pause(); finish(); return; }
         if (follower) { const b = follower.step(video); bars.push({ t, ...b }); }
         if (!busy) {
           busy = true;
@@ -223,7 +225,7 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
             if (pending) { const p = pending; pending = null; p(); }
           }).catch(() => { busy = false; });
         }
-        onProgress && onProgress(Math.min(1, t / duration));
+        onProgress && onProgress(Math.min(1, (t - T0) / (T1 - T0 || 1)));
         if (!video.ended) video.requestVideoFrameCallback(onFrame);
       };
       video.requestVideoFrameCallback(onFrame);
@@ -231,17 +233,17 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
       // sécurité si l'évènement « ended » ne vient pas
       const guard = setInterval(() => {
         if (done) return clearInterval(guard);
-        if (video.currentTime >= duration - 0.05 && video.paused) { clearInterval(guard); finish(); }
+        if ((video.currentTime >= duration - 0.05 || video.currentTime >= T1) && video.paused) { clearInterval(guard); finish(); }
       }, 500);
       video.play().catch(reject);
     });
     video.pause();
   } else {
     const fps = 30;
-    const n = Math.max(1, Math.floor(duration * fps));
+    const n = Math.max(1, Math.floor((T1 - T0) * fps));
     for (let i = 0; i < n; i++) {
       if (signal && signal.aborted) throw new Error('Analyse annulée');
-      const t = Math.min(duration - 0.001, i / fps);
+      const t = Math.min(duration - 0.001, T0 + i / fps);
       await seek(video, t);
       if (follower) bars.push({ t, ...follower.step(video) });
       const R = framer.draw(video);

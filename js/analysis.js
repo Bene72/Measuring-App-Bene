@@ -297,7 +297,7 @@ export function analyze(data, movementId, opts = {}) {
   const frames = data.frames;
   const fps = data.fps * (data.timeScale || 1); // images par seconde RÉELLE
   const valid = frames.filter((f) => f && f.lm).length;
-  if (valid < Math.min(fps, frames.length * 0.3)) {
+  if (valid < Math.min(fps, frames.filter(Boolean).length * 0.3) || valid < 10) {
     return { error: "Je n'ai pas réussi à suivre ton corps sur la vidéo. Filme de profil, corps entier visible, une seule personne dans le cadre." };
   }
   if (mv.kind === 'jump') return analyzeJumps(data, movementId, opts);

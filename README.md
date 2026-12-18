@@ -21,6 +21,9 @@ Tout tourne **dans le téléphone** : aucun serveur, aucune clé API, la vidéo 
 
 Les critères et leurs seuils sont dans `js/movements.js` (cible `ok`, zone `warn` = limite, au-delà = à corriger).
 
+## Nouveautés v8
+- **Couper la vidéo** (début / fin) sur le même écran que le choix de l'athlète : seule la partie gardée est analysée et exportée.
+
 ## Nouveautés v7
 - **Choisir l'athlète** : on le touche sur la 1re image (ou avec 👤 en Live) ; l'app ne suit que lui, même s'il y a du monde.
 - **Profil charge-vitesse** : avec le nom de l'athlète et la charge, chaque série alimente son profil → 1RM estimé

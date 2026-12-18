@@ -104,6 +104,11 @@
     <section class="card flush">
       <div class="tapbar" id="tapMsg">1/2 · Touche le <b>centre</b> du disque</div>
       <canvas id="tapCanvas" class="tapcanvas"></canvas>
+      <div class="trim pad top-pad" id="trimBox" hidden>
+        <div class="trim-row"><span>Début</span><input type="range" id="trimStart" min="0" max="1000" value="0" /><b id="trimStartTxt">0,0 s</b></div>
+        <div class="trim-row"><span>Fin</span><input type="range" id="trimEnd" min="0" max="1000" value="1000" /><b id="trimEndTxt">0,0 s</b></div>
+        <p class="hint" id="trimInfo">Coupe le moment où tu poses le téléphone et celui où tu repars : moins de fausses reps.</p>
+      </div>
       <div class="row2 pad top-pad">
         <button class="btn" id="btnTapReset">Recommencer</button>
         <button class="btn primary" id="btnTapOk" disabled>Valider</button>
