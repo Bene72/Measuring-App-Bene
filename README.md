@@ -21,6 +21,14 @@ Tout tourne **dans le téléphone** : aucun serveur, aucune clé API, la vidéo 
 
 Les critères et leurs seuils sont dans `js/movements.js` (cible `ok`, zone `warn` = limite, au-delà = à corriger).
 
+## Nouveautés v7
+- **Choisir l'athlète** : on le touche sur la 1re image (ou avec 👤 en Live) ; l'app ne suit que lui, même s'il y a du monde.
+- **Profil charge-vitesse** : avec le nom de l'athlète et la charge, chaque série alimente son profil → 1RM estimé
+  sans test max, charges par zone de vitesse. Les vitesses au 1RM par mouvement sont dans `js/vbt.js` (MVT).
+- **Alerte en Live** : STOP (bip + vibration) quand la vitesse chute du pourcentage choisi (20 % par défaut).
+- **Suivi des athlètes** : fiche par athlète (vitesse à charge égale, 1RM estimé, score, sauts) + sauvegarde / restauration.
+  Les données restent dans le téléphone (aucun serveur).
+
 ## Nouveautés v6
 - **Plus besoin de filmer de profil** : l'angle de la caméra est détecté tout seul (ou choisi sur l'accueil).
   De face ou de dos, l'app mesure ce qu'on ne voit que de face : barre de niveau, ouverture des coudes,

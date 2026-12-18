@@ -23,14 +23,59 @@ export async function getPose(complexity = 1) {
   return pose;
 }
 
-async function detect(pose, image, tsMs, W, H) {
+async function detect(pose, image, tsMs, W, H, rect) {
   lastResult = null;
   await pose.send({ image }, tsMs);
   const r = lastResult;
   if (!r || !r.poseLandmarks) return null;
+  const R = rect || { x: 0, y: 0, w: W, h: H };
   return {
-    lm: r.poseLandmarks.map((p) => [p.x * W, p.y * H, p.z, p.visibility ?? 1]),
+    lm: r.poseLandmarks.map((p) => [R.x + p.x * R.w, R.y + p.y * R.h, p.z, p.visibility ?? 1]),
     wlm: r.poseWorldLandmarks ? r.poseWorldLandmarks.map((p) => [p.x, p.y, p.z]) : null,
+  };
+}
+
+/**
+ * Prépare l'image envoyée au suivi du squelette.
+ * Sans athlète choisi : toute l'image. Avec un athlète touché : un cadre qui le suit,
+ * pour ignorer les autres personnes et gagner en précision.
+ */
+export function makeFramer(W, H, athlete) {
+  const work = document.createElement('canvas');
+  const ctx = work.getContext('2d');
+  const full = { x: 0, y: 0, w: W, h: H };
+  let cx = athlete ? athlete.x : W / 2, cy = athlete ? athlete.y : H / 2;
+  const minS = Math.min(W, H) * 0.35;
+  let S = athlete ? Math.min(W, H) * 0.9 : 0;
+  const rectNow = () => {
+    if (!athlete) return full;
+    const w = Math.min(W, S), h = Math.min(H, S);
+    const x = Math.max(0, Math.min(W - w, cx - w / 2)), y = Math.max(0, Math.min(H - h, cy - h / 2));
+    return { x, y, w, h };
+  };
+  return {
+    work,
+    /** dessine l'image courante et renvoie le cadre utilisé */
+    draw(source) {
+      const R = rectNow();
+      const k = Math.min(1, 640 / Math.max(R.w, R.h));
+      const ww = Math.max(16, Math.round(R.w * k)), hh = Math.max(16, Math.round(R.h * k));
+      if (work.width !== ww || work.height !== hh) { work.width = ww; work.height = hh; }
+      ctx.drawImage(source, R.x, R.y, R.w, R.h, 0, 0, ww, hh);
+      return R;
+    },
+    /** recentre le cadre sur l'athlète après chaque détection */
+    update(r) {
+      if (!athlete) return;
+      if (!r) { S = Math.min(Math.max(W, H), S * 1.15); return; }
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of r.lm) { if ((p[3] ?? 1) < 0.5) continue; x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+      if (!Number.isFinite(x0)) return;
+      const ncx = (x0 + x1) / 2, ncy = (y0 + y1) / 2;
+      const nS = Math.max(minS, Math.max(x1 - x0, y1 - y0) * 1.6);
+      cx = 0.6 * ncx + 0.4 * cx; cy = 0.6 * ncy + 0.4 * cy; S = 0.6 * nS + 0.4 * S;
+    },
+    get active() { return !!athlete; },
   };
 }
 
@@ -121,14 +166,11 @@ export function resample(poses, bars, duration, fps) {
  * Mode rapide : la vidéo est lue et chaque image affichée est analysée (requestVideoFrameCallback).
  * Repli : image par image avec des sauts dans la vidéo.
  */
-export async function trackVideo(video, { rate = 1, target = 20, complexity = 1, plate = null, onProgress, signal } = {}) {
+export async function trackVideo(video, { rate = 1, target = 20, complexity = 1, plate = null, athlete = null, onProgress, signal } = {}) {
   const pose = await getPose(complexity);
   const W = video.videoWidth, H = video.videoHeight;
-  const scale = Math.min(1, 640 / Math.max(W, H));
-  const cw = Math.round(W * scale), ch = Math.round(H * scale);
-  const work = document.createElement('canvas');
-  work.width = cw; work.height = ch;
-  const wctx = work.getContext('2d');
+  const framer = makeFramer(W, H, athlete);
+  const work = framer.work;
   const duration = video.duration;
   const follower = plate ? createPlateFollower(W, H, plate) : null;
   const poses = [], bars = [];
@@ -139,11 +181,14 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
     await seek(video, 0);
     video.muted = true;
     // 1re image analysée à l'arrêt : chauffe le moteur et mesure sa vitesse
-    wctx.drawImage(video, 0, 0, cw, ch);
+    let R = framer.draw(video);
     let s0 = performance.now();
-    let r0 = await detect(pose, work, 0, W, H);
+    let r0 = await detect(pose, work, 0, W, H, R);
+    framer.update(r0);
+    R = framer.draw(video);
     s0 = performance.now();
-    r0 = await detect(pose, work, 1, W, H) || r0;
+    r0 = await detect(pose, work, 1, W, H, R) || r0;
+    framer.update(r0);
     let infer = (performance.now() - s0) / 1000;
     if (r0) poses.push({ t: 0, ...r0 });
     if (follower) bars.push({ t: 0, ...follower.step(video) });
@@ -163,10 +208,11 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
         if (follower) { const b = follower.step(video); bars.push({ t, ...b }); }
         if (!busy) {
           busy = true;
-          wctx.drawImage(video, 0, 0, cw, ch);
+          const R = framer.draw(video);
           const s0 = performance.now();
           lastTs = Math.max(t * 1000, lastTs + 1);
-          detect(pose, work, lastTs, W, H).then((r) => {
+          detect(pose, work, lastTs, W, H, R).then((r) => {
+            framer.update(r);
             if (r) poses.push({ t, ...r });
             // vitesse de lecture adaptée au téléphone : au moins « target » images analysées par seconde de vidéo
             const d = (performance.now() - s0) / 1000;
@@ -198,8 +244,9 @@ export async function trackVideo(video, { rate = 1, target = 20, complexity = 1,
       const t = Math.min(duration - 0.001, i / fps);
       await seek(video, t);
       if (follower) bars.push({ t, ...follower.step(video) });
-      wctx.drawImage(video, 0, 0, cw, ch);
-      const r = await detect(pose, work, t * 1000, W, H);
+      const R = framer.draw(video);
+      const r = await detect(pose, work, t * 1000, W, H, R);
+      framer.update(r);
       if (r) poses.push({ t, ...r });
       onProgress && onProgress((i + 1) / n);
     }
@@ -245,14 +292,16 @@ export class LiveSession {
     await this.video.play();
     if (!this.video.videoWidth) await waitEvent(this.video, 'loadeddata');
     this.W = this.video.videoWidth; this.H = this.video.videoHeight;
-    const scale = Math.min(1, 640 / Math.max(this.W, this.H));
-    this.work = document.createElement('canvas');
-    this.work.width = Math.round(this.W * scale); this.work.height = Math.round(this.H * scale);
-    this.wctx = this.work.getContext('2d');
+    this.framer = makeFramer(this.W, this.H, this.athlete || null);
     this.pose = await getPose(this.complexity);
     this.running = true;
     this.busy = false;
     this._loop();
+  }
+
+  setAthlete(pt) {
+    this.athlete = pt;
+    if (this.W) this.framer = makeFramer(this.W, this.H, pt);
   }
 
   setPlate(plate) {
@@ -273,9 +322,10 @@ export class LiveSession {
       }
       if (!this.busy) {
         this.busy = true;
-        this.wctx.drawImage(this.video, 0, 0, this.work.width, this.work.height);
+        const R = this.framer.draw(this.video);
         const tt = t;
-        detect(this.pose, this.work, now, this.W, this.H).then((r) => {
+        detect(this.pose, this.framer.work, now, this.W, this.H, R).then((r) => {
+          this.framer.update(r);
           this.busy = false;
           this.last = r;
           if (r && this.recording && tt != null) this.poses.push({ t: tt, ...r });

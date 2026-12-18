@@ -186,3 +186,16 @@ table.tbl { border-collapse: collapse; width: 100%; font-size: 13px; min-width: 
 
 .okcount { font-size: 14px; color: var(--muted); margin: -4px 0 8px; }
 .okcount b { font-family: var(--title); font-weight: 400; font-size: 28px; color: var(--blue); margin-right: 6px; }
+
+/* ----- v7 : athlètes, VBT ----- */
+.hhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.hhead .h { margin: 0; }
+.small-btn { min-height: 38px; font-size: 13px; padding: 0 10px; border-width: 1.5px; }
+.ath-mv { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+.ath-mv h3 { font-family: var(--title); font-weight: 400; font-size: 20px; margin: 0 0 6px; text-transform: uppercase; }
+.trend { font-size: 14px; line-height: 1.5; margin: 6px 0; }
+.trend b.up { color: #16a34a; } .trend b.down { color: var(--red); }
+.linkrow { cursor: pointer; }
+.live-alert { background: rgba(255,59,59,.95) !important; font-size: 22px !important; font-weight: 800 !important; }
+.tbl.compact { min-width: 0; }
+.tbl.compact td, .tbl.compact th { padding-left: 4px; padding-right: 4px; }

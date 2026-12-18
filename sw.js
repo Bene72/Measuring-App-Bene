@@ -1,8 +1,8 @@
 // Mise en cache pour que l'app s'ouvre vite et marche sans réseau.
-const CACHE = 'benfit-reps-v8';
+const CACHE = 'benfit-reps-v9';
 const CORE = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest',
-  'js/app.js', 'js/analysis.js', 'js/movements.js', 'js/render.js', 'js/store.js', 'js/tracker.js', 'js/plate.js', 'js/pdf.js', 'vendor/jspdf.umd.min.js',
+  'js/app.js', 'js/analysis.js', 'js/movements.js', 'js/render.js', 'js/store.js', 'js/tracker.js', 'js/plate.js', 'js/pdf.js', 'js/vbt.js', 'vendor/jspdf.umd.min.js',
   'vendor/mediapipe/pose.js', 'icons/icon-192.png',
 ];
 self.addEventListener('install', (e) => {

@@ -2,8 +2,9 @@ import { MOVEMENTS, MOVEMENT_LIST, checksFor } from './movements.js';
 import { analyze } from './analysis.js';
 import { loadVideo, trackVideo, resample, seek, sampleRate, LiveSession } from './tracker.js';
 import { drawFrame, exportVideo, C } from './render.js';
-import { slim, saveAnalysis, listAnalyses, getAnalysis, deleteAnalysis } from './store.js';
+import { slim, saveAnalysis, listAnalyses, getAnalysis, deleteAnalysis, exportAll, importAll } from './store.js';
 import { buildReportPDF } from './pdf.js';
+import { MVT, hasLVP, lvPoints, lvProfile, lvSvg, zonesHtml } from './vbt.js';
 
 const $ = (s) => document.querySelector(s);
 const GRID_FPS = 30;
@@ -15,7 +16,7 @@ if (!MOVEMENTS[state.movement]) state.movement = 'pushpress';
 const mv = () => MOVEMENTS[state.movement];
 
 // ---------- navigation ----------
-const VIEWS = ['viewHome', 'viewTap', 'viewWork', 'viewResult', 'viewHistory', 'viewLive'];
+const VIEWS = ['viewHome', 'viewTap', 'viewWork', 'viewResult', 'viewHistory', 'viewLive', 'viewAthletes', 'viewAthlete'];
 function show(id) {
   for (const v of VIEWS) $('#' + v).hidden = v !== id;
   $('#btnHome').hidden = id === 'viewHome';
@@ -99,6 +100,7 @@ pref('#beep', 'bf-beep', true);
 pref('#plateDiam', 'bf-plate', '45');
 pref('#athlete', 'bf-athlete', '');
 pref('#camView', 'bf-view', 'auto');
+pref('#vlThr', 'bf-vl', '20');
 pref('#height', 'bf-height', '');
 const plateDiam = () => Math.max(0.1, (parseFloat($('#plateDiam').value) || 45) / 100);
 const heightM = () => { const v = parseFloat($('#height').value); return v >= 120 && v <= 230 ? v / 100 : null; };
@@ -145,6 +147,119 @@ $('#btnDelete').onclick = async () => {
   goHome();
 };
 
+// ---------- suivi des athlètes ----------
+const normName = (s) => (s || '').trim().toLowerCase();
+const dateShort = (t) => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' });
+$('#btnAthletes').onclick = openAthletes;
+async function openAthletes() {
+  let recs = [];
+  try { recs = await listAnalyses(); } catch (e) {}
+  const groups = new Map();
+  for (const r of recs) {
+    const k = normName(r.athlete) || '—';
+    if (!groups.has(k)) groups.set(k, { name: r.athlete || 'Sans nom', recs: [] });
+    groups.get(k).recs.push(r);
+  }
+  const box = $('#athleteList');
+  box.innerHTML = groups.size ? '' : '<p class="muted">Aucune analyse pour l’instant. Indique le nom de l’athlète sur l’accueil avant d’analyser.</p>';
+  [...groups.values()].sort((a, b) => b.recs[0].createdAt - a.recs[0].createdAt).forEach((g) => {
+    const b = document.createElement('button');
+    b.className = 'hitem';
+    const mvs = [...new Set(g.recs.map((r) => MOVEMENTS[r.movement]?.name || r.movement))];
+    b.innerHTML = `<div style="width:52px;height:52px;border-radius:50%;background:var(--navy);color:#fff;display:grid;place-items:center;font-family:var(--title);font-size:24px">${esc((g.name[0] || '?').toUpperCase())}</div>
+      <div><div class="t">${esc(g.name)}</div><div class="s">${g.recs.length} analyse${g.recs.length > 1 ? 's' : ''} · ${esc(mvs.slice(0, 3).join(', '))}${mvs.length > 3 ? '…' : ''}</div></div>
+      <div class="sc" style="font-size:14px;font-family:var(--font);font-weight:700">${dateShort(g.recs[0].createdAt)}</div>`;
+    b.onclick = () => openAthlete(g.name, g.recs);
+    box.appendChild(b);
+  });
+  show('viewAthletes');
+}
+
+function lineSvg(pts, unit) {
+  if (pts.length < 2) return '';
+  const Wd = 640, Hd = 170, l = 44, r = 14, t = 14, bm = 28;
+  const ys = pts.map((p) => p.y);
+  const mn = Math.min(...ys) * 0.95, mx = Math.max(...ys) * 1.05 || 1;
+  const X = (k) => l + (k / (pts.length - 1)) * (Wd - l - r);
+  const Y = (v) => t + (1 - (v - mn) / (mx - mn || 1)) * (Hd - t - bm);
+  let out = `<svg viewBox="0 0 ${Wd} ${Hd}" class="chart">`;
+  for (const v of [mn, (mn + mx) / 2, mx]) out += `<line x1="${l}" x2="${Wd - r}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e3e7f2"/><text x="${l - 6}" y="${Y(v) + 4}" text-anchor="end" class="ax">${unit === 'm/s' ? v.toFixed(2) : Math.round(v)}</text>`;
+  out += `<path d="${pts.map((p, k) => `${k ? 'L' : 'M'}${X(k)},${Y(p.y)}`).join(' ')}" fill="none" stroke="#2E6BFF" stroke-width="3" stroke-linejoin="round"/>`;
+  pts.forEach((p, k) => { out += `<circle cx="${X(k)}" cy="${Y(p.y)}" r="5" fill="#0A206B"/>`; if (k === 0 || k === pts.length - 1 || pts.length <= 6) out += `<text x="${X(k)}" y="${Hd - 8}" text-anchor="middle" class="ax">${dateShort(p.t)}</text>`; });
+  return out + '</svg>';
+}
+
+function openAthlete(name, recs) {
+  const byMv = new Map();
+  for (const r of recs) { if (!byMv.has(r.movement)) byMv.set(r.movement, []); byMv.get(r.movement).push(r); }
+  let html = `<div class="rep-head"><h1>${esc(name)}</h1><div class="meta">${recs.length} analyse${recs.length > 1 ? 's' : ''} · depuis le ${new Date(recs[recs.length - 1].createdAt).toLocaleDateString('fr-FR')}</div></div><section class="card">`;
+  for (const [mvId, rs] of byMv) {
+    const m = MOVEMENTS[mvId];
+    if (!m) continue;
+    const asc = rs.slice().sort((a, b) => a.createdAt - b.createdAt);
+    html += `<div class="ath-mv"><h3>${esc(m.name)}</h3>`;
+    if (m.kind === 'jump') {
+      const pts = asc.filter((r) => r.summary && Number.isFinite(r.summary.best)).map((r) => ({ t: r.createdAt, y: r.summary.best * 100 }));
+      if (pts.length) {
+        const d = pts[pts.length - 1].y - pts[0].y;
+        html += `<p class="trend">Meilleur ${m.broad ? 'saut' : 'saut'} : <b>${pts[pts.length - 1].y.toFixed(m.broad ? 0 : 1)} cm</b>${pts.length > 1 ? ` · depuis le début : <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${d.toFixed(m.broad ? 0 : 1)} cm</b>` : ''}</p>`;
+        html += lineSvg(pts, 'cm');
+      }
+    } else {
+      // vitesse à charge égale : première et dernière fois à la même charge
+      const byLoad = new Map();
+      for (const r of asc) {
+        const v = Math.max(...(r.reps || []).map((x) => x.metrics?.meanVel).filter(Number.isFinite));
+        if (!(r.load > 0) || !Number.isFinite(v)) continue;
+        if (!byLoad.has(r.load)) byLoad.set(r.load, []);
+        byLoad.get(r.load).push({ t: r.createdAt, v });
+      }
+      const same = [...byLoad.entries()].filter(([, a]) => a.length > 1).sort((a, b) => b[0] - a[0]);
+      for (const [load, a] of same.slice(0, 2)) {
+        const d = a[a.length - 1].v - a[0].v;
+        html += `<p class="trend">À ${load} kg : <b class="${d >= 0 ? 'up' : 'down'}">${d >= 0 ? '+' : ''}${d.toFixed(2)} m/s</b> (${a[0].v.toFixed(2)} → ${a[a.length - 1].v.toFixed(2)} m/s, ${dateShort(a[0].t)} → ${dateShort(a[a.length - 1].t)})</p>`;
+      }
+      if (hasLVP(mvId)) {
+        const pts = lvPoints(recs, name, mvId);
+        const prof = lvProfile(pts, mvId);
+        if (prof && Number.isFinite(prof.e1rm)) html += `<p class="trend">1RM estimé : <b>${Math.round(prof.e1rm)} kg</b> ${prof.reliable ? '' : '(approximatif)'}</p>`;
+        if (pts.length) html += lvSvg(pts, prof);
+      }
+      const sc = asc.filter((r) => r.summary && r.summary.avgScore).map((r) => ({ t: r.createdAt, y: r.summary.avgScore }));
+      if (sc.length > 1) html += `<p class="clbl">Score technique /100</p>` + lineSvg(sc, '');
+    }
+    html += `<div class="tbl-wrap"><table class="tbl measures compact"><thead><tr><th>Date</th><th>${m.kind === 'jump' ? 'Meilleur' : 'Charge'}</th><th>${m.kind === 'jump' ? 'Sauts' : 'V. moy. max'}</th><th>${m.kind === 'jump' ? '' : 'Score'}</th></tr></thead><tbody>`;
+    for (const r of rs) {
+      const v = Math.max(...(r.reps || []).map((x) => x.metrics?.meanVel).filter(Number.isFinite));
+      html += m.kind === 'jump'
+        ? `<tr class="linkrow" data-id="${r.id}"><td>${dateShort(r.createdAt)}</td><td class="v">${r.summary?.best ? (r.summary.best * 100).toFixed(m.broad ? 0 : 1) + ' cm' : '–'}</td><td class="v">${(r.jumps || []).length}</td><td>›</td></tr>`
+        : `<tr class="linkrow" data-id="${r.id}"><td>${dateShort(r.createdAt)}</td><td class="v">${r.load ? r.load + ' kg' : '–'}</td><td class="v">${Number.isFinite(v) ? v.toFixed(2) + ' m/s' : '–'}</td><td class="v">${r.summary?.avgScore ?? '–'} ›</td></tr>`;
+    }
+    html += `</tbody></table></div></div>`;
+  }
+  html += `</section>`;
+  const el = $('#athleteDetail');
+  el.innerHTML = html;
+  el.querySelectorAll('.linkrow').forEach((tr) => { tr.onclick = () => openHistory(tr.dataset.id); });
+  show('viewAthlete');
+}
+
+$('#btnBackup').onclick = async () => {
+  try {
+    const blob = await exportAll();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = `BENFIT-sauvegarde-${new Date().toISOString().slice(0, 10)}.json`; a.click();
+    $('#backupTxt').textContent = 'Sauvegarde téléchargée. Garde ce fichier (Drive, mail…).';
+  } catch (e) { $('#backupTxt').textContent = 'Sauvegarde impossible : ' + e.message; }
+};
+$('#fileRestore').onchange = async (e) => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try { const n = await importAll(f); $('#backupTxt').textContent = `${n} analyse${n > 1 ? 's' : ''} restaurée${n > 1 ? 's' : ''}.`; openAthletes(); }
+  catch (err) { $('#backupTxt').textContent = 'Restauration impossible : ' + err.message; }
+};
+
 // ---------- réglage du disque sur la 1re image (import) ----------
 function askPlate(video, W, H) {
   return new Promise(async (resolve) => {
@@ -162,6 +277,8 @@ function askPlate(video, W, H) {
         if (r) { ctx.beginPath(); ctx.arc(center.x * s, center.y * s, r * s, 0, Math.PI * 2); ctx.stroke(); }
         ctx.beginPath(); ctx.arc(center.x * s, center.y * s, u * 1.2, 0, Math.PI * 2); ctx.fill();
       }
+      $('#tapHint').textContent = 'Le disque sert de règle : la trajectoire, la hauteur et la vitesse de barre sont bien plus précises.';
+      $('#btnTapSkip').textContent = 'Passer : suivre la barre par les poignets';
       $('#tapMsg').innerHTML = !center ? '1/2 · Touche le <b>centre</b> du disque' : !r ? '2/2 · Touche le <b>bord</b> du disque' : `Disque réglé (Ø ${Math.round(plateDiam() * 100)} cm). Valide ou recommence.`;
       $('#btnTapOk').disabled = !(center && r);
     };
@@ -176,6 +293,46 @@ function askPlate(video, W, H) {
     };
     $('#btnTapReset').onclick = () => { center = null; r = 0; paint(); };
     $('#btnTapOk').onclick = () => resolve({ cx: center.x, cy: center.y, r });
+    $('#btnTapSkip').onclick = () => resolve(null);
+    show('viewTap');
+    paint();
+  });
+}
+
+// ---------- choix de l'athlète (quand il y a du monde dans le cadre) ----------
+function askAthlete(video, W, H) {
+  return new Promise(async (resolve) => {
+    await seek(video, 0);
+    const cv = $('#tapCanvas');
+    const s = Math.min(1, 1080 / Math.max(W, H));
+    cv.width = Math.round(W * s); cv.height = Math.round(H * s);
+    const ctx = cv.getContext('2d');
+    let pt = null;
+    const paint = () => {
+      ctx.drawImage(video, 0, 0, cv.width, cv.height);
+      const u = Math.min(cv.width, cv.height) / 100;
+      if (pt) {
+        const S = Math.min(W, H) * 0.9 * s;
+        ctx.strokeStyle = C.orange; ctx.lineWidth = u * 0.6; ctx.setLineDash([u * 2, u * 1.5]);
+        ctx.strokeRect(pt.x * s - S / 2, pt.y * s - S / 2, S, S); ctx.setLineDash([]);
+        ctx.fillStyle = C.orange; ctx.beginPath(); ctx.arc(pt.x * s, pt.y * s, u * 2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.font = `700 ${u * 3.2}px Inter, sans-serif`; ctx.textAlign = 'center';
+        ctx.fillText('athlète', pt.x * s, pt.y * s - u * 3.5);
+      }
+      $('#tapMsg').innerHTML = pt ? 'Athlète choisi. Valide, ou touche ailleurs pour changer.' : 'Touche <b>l’athlète à analyser</b> (au milieu du corps)';
+      $('#tapHint').textContent = 'Utile s’il y a d’autres personnes dans le cadre : l’app ne suit que lui. Seul dans le cadre ? Passe.';
+      $('#btnTapSkip').textContent = 'Passer : il est seul dans le cadre';
+      $('#btnTapOk').disabled = !pt;
+    };
+    cv.onpointerdown = (e) => {
+      const rect = cv.getBoundingClientRect();
+      const k = Math.min(rect.width / cv.width, rect.height / cv.height);
+      const ox = (rect.width - cv.width * k) / 2, oy = (rect.height - cv.height * k) / 2;
+      pt = { x: (e.clientX - rect.left - ox) / k / s, y: (e.clientY - rect.top - oy) / k / s };
+      paint();
+    };
+    $('#btnTapReset').onclick = () => { pt = null; paint(); };
+    $('#btnTapOk').onclick = () => resolve(pt);
     $('#btnTapSkip').onclick = () => resolve(null);
     show('viewTap');
     paint();
@@ -197,14 +354,15 @@ async function runImport(file) {
     if (video.duration > 120) throw new Error('Vidéo trop longue : garde moins de 2 minutes, un seul mouvement.');
     const W = video.videoWidth, H = video.videoHeight;
     const timeScale = parseFloat($('#slowmo').value) || 1;
-    const plate = m.usesPlate ? await askPlate(video, W, H) : null;
+    const athlete = await askAthlete(video, W, H);
+    const plate = m.usesPlate && $('#camView').value !== 'front' ? await askPlate(video, W, H) : null;
     show('viewWork');
     keepAwake();
     setWork(0, 'Chargement du moteur d’analyse…');
     const rate = 1;
     const target = m.kind === 'jump' ? 60 : m.oly ? 30 : 20;
     const res = await trackVideo(video, {
-      rate, target, plate,
+      rate, target, plate, athlete,
       complexity: $('#lite').checked ? 0 : 1,
       signal: state.abort.signal,
       onProgress: (p) => setWork(p, 'Suivi du squelette' + (plate ? ' et du disque' : '') + '…'),
@@ -240,7 +398,7 @@ async function finish(video, data, movement) {
     an.summary.warnings.unshift(`Seulement ${Math.round(data.rate)} images analysées par seconde : ton téléphone n'a pas suivi. Les reps et vitesses peuvent être fausses. Active le mode rapide dans les réglages, ou importe la vidéo.`);
   }
   Object.assign(state, { video, data, an });
-  try { await saveAnalysis(slim(an, await makeThumb(video, data, an))); } catch (e) { console.warn(e); }
+  try { const rec = slim(an, await makeThumb(video, data, an)); await saveAnalysis(rec); an.savedId = rec.id; } catch (e) { console.warn(e); }
   openResult();
 }
 
@@ -274,7 +432,8 @@ const L = { tapStep: 0, center: null, plate: null, timer: 0, count: 0, raf: 0, r
 async function openLive() {
   if (!navigator.mediaDevices?.getUserMedia) { alert('La caméra n’est pas accessible ici. Ouvre l’app depuis son adresse https (ou depuis l’écran d’accueil).'); return; }
   const m = mv();
-  Object.assign(L, { tapStep: 0, center: null, plate: null, count: 0, lastAn: null });
+  Object.assign(L, { tapStep: 0, center: null, plate: null, count: 0, lastAn: null, alerted: 0 });
+  $('#btnLiveWho').classList.remove('on');
   $('#liveMove').textContent = m.short;
   $('#liveCountLbl').textContent = m.kind === 'jump' ? 'sauts' : 'reps';
   $('#liveCount').textContent = '0';
@@ -367,6 +526,13 @@ $('#liveOverlay').onpointerdown = (e) => {
   const { k, ox, oy } = liveGeom();
   const rect = $('#liveOverlay').getBoundingClientRect();
   const p = { x: (e.clientX - rect.left - ox) / k, y: (e.clientY - rect.top - oy) / k };
+  if (L.tapStep === 'who') {
+    state.live.setAthlete(p);
+    L.tapStep = 0;
+    $('#btnLiveWho').classList.add('on');
+    liveMsg('Athlète choisi ✓ L’app ne suit que lui.', 2000);
+    return;
+  }
   if (L.tapStep === 1) { L.center = p; L.tapStep = 2; liveMsg('Touche maintenant le bord du disque'); }
   else if (L.tapStep === 2) {
     const r = Math.hypot(p.x - L.center.x, p.y - L.center.y);
@@ -377,6 +543,11 @@ $('#liveOverlay').onpointerdown = (e) => {
     $('#btnLivePlate').classList.add('on');
     liveMsg('Disque suivi ✓ Ne bouge plus le téléphone.', 2000);
   }
+};
+$('#btnLiveWho').onclick = () => {
+  if (state.live?.recording) return;
+  L.tapStep = 'who';
+  liveMsg('Touche l’athlète à suivre');
 };
 $('#btnLivePlate').onclick = () => {
   if (state.live?.recording) return;
@@ -397,6 +568,7 @@ $('#btnRec').onclick = async () => {
   if (!ses.recording) {
     beep(660); // débloque le son sur iPhone
     L.tapStep = 0; liveMsg('');
+    L.alerted = 0;
     ses.record();
     L.recStart = performance.now();
     L.count = 0;
@@ -461,7 +633,20 @@ function liveTick() {
     $('#liveStat').innerHTML = `<b>${(j.height * 100).toFixed(1)} cm</b><span>dernier saut · ±${Math.max(1, Math.round(j.precision * 100))} cm en Live</span>`;
   } else if (!isJump && count) {
     const r = an.reps[count - 1];
-    $('#liveStat').innerHTML = `<b>${r.peakVel.toFixed(2)} m/s</b><span>vitesse max · rep ${r.index} · score ${r.score}</span>`;
+    const mv0 = r.metrics?.meanVel;
+    const best = Math.max(...an.reps.map((x) => x.metrics?.meanVel).filter(Number.isFinite));
+    const loss = Number.isFinite(mv0) && best > 0 ? (1 - mv0 / best) * 100 : NaN;
+    const thr = parseFloat($('#vlThr').value) || 0;
+    $('#liveStat').innerHTML = `<b>${Number.isFinite(mv0) ? mv0.toFixed(2) : r.peakVel.toFixed(2)} m/s</b><span>vitesse moy. · rep ${r.index}${count > 1 && Number.isFinite(loss) ? ` · −${Math.max(0, Math.round(loss))} %` : ''} · score ${r.score}</span>`;
+    if (thr && count > 1 && loss >= thr && L.alerted !== count) {
+      L.alerted = count;
+      const el = $('#liveMsg');
+      el.classList.add('live-alert');
+      liveMsg(`STOP · vitesse −${Math.round(loss)} %`, 4000);
+      setTimeout(() => el.classList.remove('live-alert'), 4000);
+      beep(440); setTimeout(() => beep(440), 250); setTimeout(() => beep(330), 500);
+      try { navigator.vibrate && navigator.vibrate([200, 100, 200, 100, 400]); } catch (e) {}
+    }
   }
 }
 
@@ -559,6 +744,9 @@ async function makePdf() {
   link.setAttribute('aria-disabled', 'true'); link.textContent = '📄 Préparation du rapport…';
   const run = async () => {
     const athlete = ($('#pdfName').value || '').trim();
+    if ((state.an.athlete || null) !== (athlete || null) && state.an.savedId) {
+      try { const rec = await getAnalysis(state.an.savedId); if (rec) { rec.athlete = athlete || null; await saveAnalysis(rec); } } catch (e) {}
+    }
     state.an.athlete = athlete || null;
     const wasT = state.video.currentTime;
     const { blob } = await buildReportPDF({ an: state.an, data: state.data, video: state.video, athlete });
@@ -740,8 +928,39 @@ function ring(score, label) {
     <b>${score}</b><small>${label}</small></div>`;
 }
 
+// Profil charge-vitesse (avec l'historique de l'athlète pour ce mouvement)
+async function fillLvp(el, an) {
+  const curId = an.savedId || an.id;
+  const box = el.querySelector('.lvp');
+  if (!box || !hasLVP(an.movement)) return;
+  if (!an.athlete) { box.hidden = false; box.innerHTML = `<h2 class="h">Profil charge-vitesse</h2><p class="hint">Indique le nom de l’athlète et la charge à chaque analyse : l’app construira son profil charge-vitesse et estimera son 1RM.</p>`; return; }
+  let recs = [];
+  try { recs = await listAnalyses(); } catch (e) {}
+  const pts = lvPoints(recs, an.athlete, an.movement);
+  const prof = lvProfile(pts, an.movement);
+  box.hidden = false;
+  const m = MOVEMENTS[an.movement];
+  if (!prof) {
+    box.innerHTML = `<h2 class="h">Profil charge-vitesse</h2>
+      <p class="verdict">${pts.length ? `${pts.length} série${pts.length > 1 ? 's' : ''} enregistrée${pts.length > 1 ? 's' : ''} pour ${esc(an.athlete)} au ${esc(m.name.toLowerCase())}.` : ''} Il faut au moins <b>2 charges différentes</b> (idéalement 3 à 5, de légère à lourde) pour estimer le 1RM.</p>
+      ${lvSvg(pts, null, { current: curId })}`;
+    return;
+  }
+  box.innerHTML = `<h2 class="h">Profil charge-vitesse</h2>
+    <div class="kpis" style="margin-top:0">
+      <div class="kpi"><b>${Number.isFinite(prof.e1rm) ? Math.round(prof.e1rm) : '–'}</b><span>1RM estimé (kg)</span></div>
+      <div class="kpi"><b>${prof.loads}</b><span>charges différentes</span></div>
+      <div class="kpi"><b>${prof.r2.toFixed(2)}</b><span>qualité (R², 1 = parfait)</span></div>
+    </div>
+    ${lvSvg(pts, prof, { current: curId })}
+    ${zonesHtml(prof)}
+    <p class="hint">${prof.reliable ? 'Profil fiable.' : 'Profil encore approximatif : ajoute des séries à d’autres charges (3 charges ou plus, R² ≥ 0,8).'}
+    1RM estimé = charge où la vitesse moyenne descendrait à ${prof.mvt.toFixed(2)} m/s (valeur moyenne publiée pour ce mouvement). Points foncés = séries récentes, orange = cette série.</p>`;
+}
+
 export function renderReport(el, an) {
   if (an.kind === 'jump') return renderJumpReport(el, an);
+  setTimeout(() => fillLvp(el, an), 0);
   const m = MOVEMENTS[an.movement];
   const s = an.summary;
   const d = new Date(an.createdAt);
@@ -785,6 +1004,7 @@ export function renderReport(el, an) {
   </section>` : ''}
 
   ${measuresTable(an)}
+  <section class="card lvp" hidden></section>
 
   <section class="card">
     <h2 class="h">Ce que montre chaque rep</h2>

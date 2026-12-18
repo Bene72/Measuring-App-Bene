@@ -37,6 +37,15 @@
           <option value="front">De face ou de dos</option>
         </select>
       </label>
+      <label class="field">Alerte en Live : arrêter la série quand la vitesse chute de
+        <select id="vlThr">
+          <option value="0">Pas d’alerte</option>
+          <option value="10">10 % (puissance, vitesse)</option>
+          <option value="20" selected>20 % (force, recommandé)</option>
+          <option value="30">30 % (hypertrophie)</option>
+          <option value="40">40 % (proche de l’échec)</option>
+        </select>
+      </label>
       <div class="row2 fields">
         <label class="field">Athlète
           <input id="athlete" type="text" autocomplete="off" placeholder="ex. Thomas" />
@@ -84,7 +93,7 @@
     </section>
 
     <section class="card" id="historyCard">
-      <h2 class="h">Historique</h2>
+      <div class="hhead"><h2 class="h">Historique</h2><button class="btn small-btn" id="btnAthletes">👥 Suivi des athlètes</button></div>
       <div id="history" class="history"><p class="muted">Tes analyses apparaîtront ici.</p></div>
     </section>
     <p class="foot">Tout est calculé dans ton téléphone : la vidéo n'est envoyée nulle part.</p>
@@ -100,7 +109,7 @@
         <button class="btn primary" id="btnTapOk" disabled>Valider</button>
       </div>
       <div class="pad"><button class="ghost full" id="btnTapSkip">Passer : suivre la barre par les poignets</button></div>
-      <p class="hint pad">Le disque sert de règle (45 cm) : la trajectoire, la hauteur et la vitesse de barre sont bien plus précises.</p>
+      <p class="hint pad" id="tapHint">Le disque sert de règle (45 cm) : la trajectoire, la hauteur et la vitesse de barre sont bien plus précises.</p>
     </section>
   </main>
 
@@ -130,9 +139,9 @@
     <div class="live-bottom">
       <button class="round" id="btnLiveClose" aria-label="Fermer">✕</button>
       <button class="round" id="btnLivePlate" aria-label="Disque">◎</button>
+      <button class="round" id="btnLiveWho" aria-label="Choisir l'athlète">👤</button>
       <button class="rec" id="btnRec" aria-label="Enregistrer"><span></span></button>
       <button class="round" id="btnLiveFlip" aria-label="Changer de caméra">⟲</button>
-      <span class="round ghosted"></span>
     </div>
   </div>
 
@@ -163,6 +172,23 @@
     <div class="row2 pad">
       <button class="btn" id="btnNew">Nouvelle analyse</button>
     </div>
+  </main>
+
+  <!-- SUIVI DES ATHLÈTES -->
+  <main id="viewAthletes" class="view" hidden>
+    <section class="card">
+      <h2 class="h">Suivi des athlètes</h2>
+      <div id="athleteList" class="history"></div>
+      <p class="hint">Les données restent dans ce téléphone. Fais une sauvegarde de temps en temps (et avant de changer de téléphone).</p>
+      <div class="row2 top-pad">
+        <button class="btn" id="btnBackup">💾 Sauvegarder</button>
+        <label class="btn">📂 Restaurer<input id="fileRestore" type="file" accept="application/json,.json" hidden /></label>
+      </div>
+      <p class="muted small" id="backupTxt"></p>
+    </section>
+  </main>
+  <main id="viewAthlete" class="view" hidden>
+    <div id="athleteDetail"></div>
   </main>
 
   <!-- RAPPORT DEPUIS L'HISTORIQUE -->

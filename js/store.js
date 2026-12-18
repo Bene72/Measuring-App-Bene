@@ -48,3 +48,17 @@ export const listAnalyses = async () => {
 };
 export const getAnalysis = (id) => tx('readonly', (s) => s.get(id));
 export const deleteAnalysis = (id) => tx('readwrite', (s) => s.delete(id));
+
+// sauvegarde / restauration (fichier .json) pour ne rien perdre si le téléphone est vidé
+export async function exportAll() {
+  const all = await listAnalyses();
+  return new Blob([JSON.stringify({ app: 'benfit-reps', version: 1, exportedAt: Date.now(), analyses: all })], { type: 'application/json' });
+}
+export async function importAll(file) {
+  const data = JSON.parse(await file.text());
+  const list = Array.isArray(data) ? data : data.analyses;
+  if (!Array.isArray(list)) throw new Error('Fichier non reconnu');
+  let n = 0;
+  for (const r of list) if (r && r.id && r.createdAt) { await saveAnalysis(r); n++; }
+  return n;
+}
